@@ -1,15 +1,19 @@
 //! Organized Media Library (`/api/v1/media*`) and UUID-validated binary file serving (`/media/files/:key`).
 
+use crate::api::posts;
 use crate::api::AuthContext;
 use crate::crypto::sha256_hex;
-use crate::domain::MediaDto;
+use crate::domain::{find_next_slot, MediaDto};
 use crate::jobs::AppServices;
-use crate::ports::{ApiRequest, ApiResponse, AppError, DbValue, HttpMethod, HttpRequest};
-use crate::security::{validate_outbound_url, validate_storage_key};
+use crate::ports::{
+    ApiRequest, ApiResponse, AppError, DbValue, HttpMethod, HttpRequest, UploadedPartInfo,
+};
+use crate::security::{can_access_customer, validate_outbound_url, validate_storage_key};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 
 const MAX_UPLOAD_BYTES: usize = 100 * 1024 * 1024; // 100 MB
 
@@ -23,12 +27,19 @@ pub async fn handle(
     match (method, path) {
         ("GET", "/api/v1/media") => list_media(services, ctx, req).await,
         ("POST", "/api/v1/media/upload") => upload_media(services, ctx, req).await,
+        ("POST", "/api/v1/media/upload-and-schedule") => {
+            upload_and_schedule(services, ctx, req).await
+        }
+        ("POST", "/api/v1/media/multipart/init") => multipart_init(services, ctx, req).await,
         ("POST", "/api/v1/media/from-url") => import_media_from_url(services, ctx, req).await,
         ("POST", "/api/v1/media/bulk-delete") => bulk_delete(services, ctx, req).await,
         ("POST", "/api/v1/media/bulk-move") => bulk_move(services, ctx, req).await,
         ("GET", "/api/v1/media/folders") => list_folders(services, ctx).await,
         ("POST", "/api/v1/media/folders") => create_folder(services, ctx, req).await,
         _ => {
+            if let Some(rest) = path.strip_prefix("/api/v1/media/multipart/") {
+                return handle_multipart_subroute(services, ctx, req, method, rest).await;
+            }
             if let Some(fid) = path.strip_prefix("/api/v1/media/folders/") {
                 if !fid.contains('/') && method == "DELETE" {
                     return delete_folder(services, ctx, fid).await;
@@ -313,7 +324,12 @@ struct JsonUploadReq {
     tags: Vec<String>,
 }
 
-async fn upload_media(
+/// Direct media/video upload supporting:
+/// 1. `multipart/form-data` (`file` field + optional `folder_id`, `alt_text`, `tags`)
+/// 2. Raw binary body (`Content-Type: video/mp4`, `image/*`, `application/pdf`, `application/octet-stream`
+///    + optional `X-Filename` header or `?filename=&alt_text=&folder_id=&tags=`)
+/// 3. JSON base64 (`{ filename, mime_type, data_base64, ... }`)
+pub async fn upload_media(
     services: &AppServices,
     ctx: &AuthContext,
     req: &ApiRequest,
@@ -324,46 +340,51 @@ async fn upload_media(
         ));
     }
 
-    let content_type = req
-        .header("content-type")
-        .unwrap_or("")
-        .to_ascii_lowercase();
+    let (filename, mime_type, bytes, folder_id, alt_text, tags, _extra) =
+        extract_upload_payload(req)?;
 
-    let (filename, mime_type, bytes, folder_id, alt_text, tags) =
-        if content_type.starts_with("multipart/form-data") {
-            parse_multipart_upload(req, &content_type)?
-        } else {
-            let body: JsonUploadReq = req.json()?;
-            let cleaned_b64 = body
-                .data_base64
-                .split_once(",")
-                .map(|(_, b)| b)
-                .unwrap_or(&body.data_base64)
-                .trim();
-            let decoded = STANDARD
-                .decode(cleaned_b64)
-                .map_err(|e| AppError::BadRequest(format!("Invalid base64 data: {e}")))?;
-            (
-                body.filename,
-                body.mime_type,
-                decoded,
-                body.folder_id,
-                body.alt_text,
-                body.tags,
-            )
-        };
-
-    persist_media_bytes(
+    let dto = persist_media_record(
         services, ctx, &filename, &mime_type, bytes, folder_id, alt_text, tags,
     )
-    .await
+    .await?;
+
+    Ok(ApiResponse::created(&json!({
+        "id": dto.id,
+        "path": dto.url,
+        "url": dto.url,
+        "media": dto,
+    })))
 }
 
-/// Pure-Rust multipart/form-data parser compatible with both native and wasm32.
+struct ParsedUpload {
+    filename: String,
+    mime_type: String,
+    bytes: Vec<u8>,
+    folder_id: Option<String>,
+    alt_text: Option<String>,
+    tags: Vec<String>,
+    fields: HashMap<String, String>,
+}
+
+fn parse_tags_str(val: &str) -> Vec<String> {
+    serde_json::from_str(val).unwrap_or_else(|_| {
+        val.split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    })
+}
+
+fn is_raw_binary_content_type(ct: &str) -> bool {
+    ct.starts_with("video/")
+        || ct.starts_with("image/")
+        || ct.starts_with("application/pdf")
+        || ct.starts_with("application/octet-stream")
+}
+
 #[allow(clippy::type_complexity)]
-fn parse_multipart_upload(
+fn extract_upload_payload(
     req: &ApiRequest,
-    content_type: &str,
 ) -> Result<
     (
         String,
@@ -372,16 +393,110 @@ fn parse_multipart_upload(
         Option<String>,
         Option<String>,
         Vec<String>,
+        HashMap<String, String>,
     ),
     AppError,
 > {
+    let raw_content_type = req.header("content-type").unwrap_or("");
+    let content_type = raw_content_type.to_ascii_lowercase();
+
+    if content_type.starts_with("multipart/form-data") {
+        let parsed = parse_multipart_upload(req, raw_content_type)?;
+        Ok((
+            parsed.filename,
+            parsed.mime_type,
+            parsed.bytes,
+            parsed.folder_id,
+            parsed.alt_text,
+            parsed.tags,
+            parsed.fields,
+        ))
+    } else if is_raw_binary_content_type(&content_type) {
+        let raw_mime = content_type
+            .split(';')
+            .next()
+            .unwrap_or("application/octet-stream")
+            .trim()
+            .to_string();
+        let default_ext = match raw_mime.as_str() {
+            "video/mp4" => "mp4",
+            "video/quicktime" => "mov",
+            "video/webm" => "webm",
+            "image/jpeg" | "image/jpg" => "jpg",
+            "image/png" => "png",
+            "image/gif" => "gif",
+            "image/webp" => "webp",
+            "image/avif" => "avif",
+            "application/pdf" => "pdf",
+            _ => "bin",
+        };
+        let filename = req
+            .query
+            .get("filename")
+            .cloned()
+            .or_else(|| req.header("x-filename").map(|s| s.to_string()))
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| format!("upload.{default_ext}"));
+        let folder_id = req
+            .query
+            .get("folder_id")
+            .filter(|s| !s.trim().is_empty())
+            .cloned();
+        let alt_text = req
+            .query
+            .get("alt_text")
+            .filter(|s| !s.trim().is_empty())
+            .cloned();
+        let tags = req
+            .query
+            .get("tags")
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| parse_tags_str(s))
+            .unwrap_or_default();
+        Ok((
+            filename,
+            raw_mime,
+            req.body.clone(),
+            folder_id,
+            alt_text,
+            tags,
+            req.query.clone(),
+        ))
+    } else {
+        let body: JsonUploadReq = req.json()?;
+        let cleaned_b64 = body
+            .data_base64
+            .split_once(",")
+            .map(|(_, b)| b)
+            .unwrap_or(&body.data_base64)
+            .trim();
+        let decoded = STANDARD
+            .decode(cleaned_b64)
+            .map_err(|e| AppError::BadRequest(format!("Invalid base64 data: {e}")))?;
+        Ok((
+            body.filename,
+            body.mime_type,
+            decoded,
+            body.folder_id,
+            body.alt_text,
+            body.tags,
+            HashMap::new(),
+        ))
+    }
+}
+
+/// Pure-Rust multipart/form-data parser compatible with both native and wasm32.
+fn parse_multipart_upload(req: &ApiRequest, content_type: &str) -> Result<ParsedUpload, AppError> {
     let boundary = content_type
         .split(';')
         .find_map(|part| {
             let trimmed = part.trim();
-            trimmed
-                .strip_prefix("boundary=")
-                .map(|b| b.trim_matches('"').to_string())
+            let (k, v) = trimmed.split_once('=')?;
+            if k.trim().eq_ignore_ascii_case("boundary") {
+                Some(v.trim().trim_matches('"').to_string())
+            } else {
+                None
+            }
         })
         .ok_or_else(|| AppError::BadRequest("Missing multipart boundary".into()))?;
 
@@ -407,6 +522,7 @@ fn parse_multipart_upload(
     let mut folder_id: Option<String> = None;
     let mut alt_text: Option<String> = None;
     let mut tags: Vec<String> = Vec::new();
+    let mut fields: HashMap<String, String> = HashMap::new();
 
     for pair in positions.windows(2) {
         let mut part = &body[pair[0] + delimiter.len()..pair[1]];
@@ -457,17 +573,13 @@ fn parse_multipart_upload(
             file_bytes = Some(payload.to_vec());
         } else {
             let val = String::from_utf8_lossy(payload).trim().to_string();
+            if !field_name.is_empty() && !val.is_empty() {
+                fields.insert(field_name.clone(), val.clone());
+            }
             match field_name.as_str() {
                 "folder_id" if !val.is_empty() => folder_id = Some(val),
                 "alt_text" if !val.is_empty() => alt_text = Some(val),
-                "tags" if !val.is_empty() => {
-                    tags = serde_json::from_str(&val).unwrap_or_else(|_| {
-                        val.split(',')
-                            .map(|s| s.trim().to_string())
-                            .filter(|s| !s.is_empty())
-                            .collect()
-                    });
-                }
+                "tags" if !val.is_empty() => tags = parse_tags_str(&val),
                 _ => {}
             }
         }
@@ -475,7 +587,15 @@ fn parse_multipart_upload(
 
     let bytes = file_bytes
         .ok_or_else(|| AppError::BadRequest("No file field found in multipart upload".into()))?;
-    Ok((filename, mime_type, bytes, folder_id, alt_text, tags))
+    Ok(ParsedUpload {
+        filename,
+        mime_type,
+        bytes,
+        folder_id,
+        alt_text,
+        tags,
+        fields,
+    })
 }
 
 #[derive(Deserialize)]
@@ -541,7 +661,7 @@ pub async fn import_media_from_url(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn persist_media_bytes(
+async fn persist_media_record(
     services: &AppServices,
     ctx: &AuthContext,
     original_name: &str,
@@ -550,7 +670,7 @@ async fn persist_media_bytes(
     folder_id: Option<String>,
     alt_text: Option<String>,
     tags: Vec<String>,
-) -> Result<ApiResponse, AppError> {
+) -> Result<MediaDto, AppError> {
     if bytes.is_empty() {
         return Err(AppError::BadRequest("Uploaded file is empty".into()));
     }
@@ -618,8 +738,591 @@ async fn persist_media_bytes(
         .await?
         .ok_or_else(|| AppError::Internal("Failed to load uploaded media".into()))?;
 
+    MediaDto::from_row(&row, |k| services.storage.public_url(k))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn persist_media_bytes(
+    services: &AppServices,
+    ctx: &AuthContext,
+    original_name: &str,
+    mime_type: &str,
+    bytes: Vec<u8>,
+    folder_id: Option<String>,
+    alt_text: Option<String>,
+    tags: Vec<String>,
+) -> Result<ApiResponse, AppError> {
+    let dto = persist_media_record(
+        services,
+        ctx,
+        original_name,
+        mime_type,
+        bytes,
+        folder_id,
+        alt_text,
+        tags,
+    )
+    .await?;
+    Ok(ApiResponse::created(&json!({
+        "id": dto.id,
+        "path": dto.url,
+        "url": dto.url,
+        "media": dto,
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ScheduleUploadSpec {
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub integration_ids: Vec<String>,
+    #[serde(default = "default_schedule_mode")]
+    pub mode: String,
+    #[serde(default)]
+    pub publish_at: Option<String>,
+    #[serde(default = "default_utc")]
+    pub timezone_name: String,
+    #[serde(default)]
+    pub first_comment: Option<String>,
+    #[serde(default)]
+    pub first_comment_delay: i64,
+    #[serde(default)]
+    pub settings: Value,
+}
+
+fn default_schedule_mode() -> String {
+    "schedule".to_string()
+}
+
+fn default_utc() -> String {
+    "UTC".to_string()
+}
+
+async fn resolve_target_integration_ids(
+    services: &AppServices,
+    ctx: &AuthContext,
+    raw_ids: &[String],
+) -> Result<Vec<String>, AppError> {
+    let wants_all = raw_ids.is_empty()
+        || raw_ids
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case("all") || s == "*");
+
+    if wants_all {
+        let rows = services
+            .db
+            .query(
+                "SELECT id, customer_id FROM integrations \
+                 WHERE organization_id = ? AND deleted_at IS NULL AND disabled = 0 \
+                 ORDER BY created_at ASC",
+                &[DbValue::from(ctx.org_id.clone())],
+            )
+            .await?;
+        let ids: Vec<String> = rows
+            .into_iter()
+            .filter(|r| {
+                can_access_customer(
+                    ctx.customer_ids.as_deref(),
+                    r.get_str("customer_id").as_deref(),
+                )
+            })
+            .filter_map(|r| r.get_str("id"))
+            .collect();
+        if ids.is_empty() {
+            return Err(AppError::BadRequest(
+                "No active connected social channels found in workspace. Connect a channel first."
+                    .into(),
+            ));
+        }
+        return Ok(ids);
+    }
+
+    Ok(raw_ids.to_vec())
+}
+
+async fn compute_auto_slot(
+    services: &AppServices,
+    ctx: &AuthContext,
+    integration_id: &str,
+    timezone_name: &str,
+) -> Result<String, AppError> {
+    let integ = services
+        .db
+        .query_one(
+            "SELECT posting_times_json FROM integrations \
+             WHERE id = ? AND organization_id = ? AND deleted_at IS NULL",
+            &[
+                DbValue::from(integration_id),
+                DbValue::from(ctx.org_id.clone()),
+            ],
+        )
+        .await?;
+    let posting_times = integ
+        .and_then(|r| r.get_str("posting_times_json"))
+        .unwrap_or_else(|| r#"[{"time":540},{"time":840},{"time":1080}]"#.into());
+
+    let existing_rows = services
+        .db
+        .query(
+            "SELECT publish_at FROM posts \
+             WHERE organization_id = ? AND integration_id = ? AND deleted_at IS NULL \
+               AND state IN ('QUEUE', 'PENDING_APPROVAL', 'PUBLISHING') \
+               AND publish_at >= ?",
+            &[
+                DbValue::from(ctx.org_id.clone()),
+                DbValue::from(integration_id),
+                DbValue::from(services.now_rfc3339()),
+            ],
+        )
+        .await?;
+    let existing: Vec<String> = existing_rows
+        .into_iter()
+        .filter_map(|r| r.get_str("publish_at"))
+        .collect();
+
+    find_next_slot(
+        &posting_times,
+        &existing,
+        timezone_name,
+        services.now_unix(),
+    )
+}
+
+async fn schedule_uploaded_media(
+    services: &AppServices,
+    ctx: &AuthContext,
+    media_id: &str,
+    spec: ScheduleUploadSpec,
+) -> Result<Value, AppError> {
+    let target_ids = resolve_target_integration_ids(services, ctx, &spec.integration_ids).await?;
+    let mode = spec.mode.trim().to_ascii_lowercase();
+    let mode = if mode.is_empty() {
+        "schedule".to_string()
+    } else {
+        mode
+    };
+    let tz = if spec.timezone_name.trim().is_empty() {
+        "UTC".to_string()
+    } else {
+        spec.timezone_name.trim().to_string()
+    };
+
+    let publish_at = match spec
+        .publish_at
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(pa) => pa.to_string(),
+        None if mode == "schedule" => compute_auto_slot(services, ctx, &target_ids[0], &tz).await?,
+        None => services.now_rfc3339(),
+    };
+
+    let comments: Vec<Value> = match spec
+        .first_comment
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(fc) => vec![json!({
+            "content": fc,
+            "delay_minutes": spec.first_comment_delay.max(0),
+            "media_ids": [],
+        })],
+        None => vec![],
+    };
+
+    let post_items: Vec<Value> = target_ids
+        .iter()
+        .map(|iid| {
+            json!({
+                "integration_id": iid,
+                "content": spec.content,
+                "title": spec.title,
+                "media_ids": [media_id],
+                "settings": if spec.settings.is_null() { json!({}) } else { spec.settings.clone() },
+                "comments": comments,
+            })
+        })
+        .collect();
+
+    let payload = json!({
+        "mode": mode,
+        "publish_at": publish_at,
+        "timezone_name": tz,
+        "posts": post_items,
+    });
+
+    let synthetic_req = ApiRequest {
+        method: "POST".into(),
+        path: "/api/v1/posts".into(),
+        query: HashMap::new(),
+        headers: HashMap::new(),
+        body: serde_json::to_vec(&payload).unwrap_or_default(),
+    };
+    let resp = posts::create_posts(services, ctx, &synthetic_req).await?;
+    let parsed: Value = serde_json::from_slice(&resp.body).unwrap_or_else(|_| json!({}));
+    Ok(json!({
+        "publish_at": publish_at,
+        "mode": mode,
+        "group_id": parsed.get("group_id"),
+        "posts": parsed.get("posts").cloned().unwrap_or_else(|| json!([])),
+    }))
+}
+
+/// One-shot direct upload + schedule (`POST /public/v1/upload-and-schedule`).
+/// Designed for unattended 24/7 automation (n8n, curl, AI agents, cron jobs):
+/// uploads video/image directly to R2 and schedules it in a single HTTP request.
+pub async fn upload_and_schedule(
+    services: &AppServices,
+    ctx: &AuthContext,
+    req: &ApiRequest,
+) -> Result<ApiResponse, AppError> {
+    if !ctx.role.can_edit_posts() {
+        return Err(AppError::Forbidden(
+            "Insufficient permissions to upload and schedule media".into(),
+        ));
+    }
+
+    let (filename, mime_type, bytes, folder_id, alt_text, tags, fields) =
+        extract_upload_payload(req)?;
+
+    let field_or_query = |k: &str| -> Option<String> {
+        fields
+            .get(k)
+            .or_else(|| req.query.get(k))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+
+    let raw_channels = field_or_query("integration_ids")
+        .or_else(|| field_or_query("channels"))
+        .or_else(|| field_or_query("integration_id"))
+        .unwrap_or_else(|| "all".into());
+    let integration_ids: Vec<String> = serde_json::from_str(&raw_channels).unwrap_or_else(|_| {
+        raw_channels
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    });
+
+    let settings: Value = field_or_query("settings")
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!({}));
+
+    let spec = ScheduleUploadSpec {
+        content: field_or_query("content")
+            .or_else(|| field_or_query("caption"))
+            .unwrap_or_default(),
+        title: field_or_query("title"),
+        integration_ids,
+        mode: field_or_query("mode").unwrap_or_else(|| "schedule".into()),
+        publish_at: field_or_query("publish_at"),
+        timezone_name: field_or_query("timezone_name").unwrap_or_else(|| "UTC".into()),
+        first_comment: field_or_query("first_comment"),
+        first_comment_delay: field_or_query("first_comment_delay")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0),
+        settings,
+    };
+
+    // Validate target channels BEFORE persisting media so invalid channel requests fail cleanly
+    let _ = resolve_target_integration_ids(services, ctx, &spec.integration_ids).await?;
+
+    let dto = persist_media_record(
+        services, ctx, &filename, &mime_type, bytes, folder_id, alt_text, tags,
+    )
+    .await?;
+
+    let scheduled = schedule_uploaded_media(services, ctx, &dto.id, spec).await?;
+
+    Ok(ApiResponse::created(&json!({
+        "id": dto.id,
+        "path": dto.url,
+        "url": dto.url,
+        "media": dto,
+        "publish_at": scheduled.get("publish_at"),
+        "mode": scheduled.get("mode"),
+        "group_id": scheduled.get("group_id"),
+        "posts": scheduled.get("posts"),
+    })))
+}
+
+// =============================================================================
+// Chunked Multipart Upload for Large Videos (50–500+ MiB via R2 / Local FS)
+// =============================================================================
+
+#[derive(Deserialize)]
+struct MultipartInitReq {
+    filename: String,
+    #[serde(alias = "content_type")]
+    mime_type: String,
+    folder_id: Option<String>,
+    alt_text: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
+}
+
+pub async fn multipart_init(
+    services: &AppServices,
+    ctx: &AuthContext,
+    req: &ApiRequest,
+) -> Result<ApiResponse, AppError> {
+    if !ctx.role.can_edit_posts() {
+        return Err(AppError::Forbidden(
+            "Insufficient permissions to upload media".into(),
+        ));
+    }
+    let body: MultipartInitReq = req.json()?;
+    let (canonical_mime, ext) = validate_media_type(&body.filename, &body.mime_type)?;
+    verify_folder_in_org(services, &ctx.org_id, &body.folder_id).await?;
+
+    let id = services.new_id();
+    let storage_key = format!("{id}.{ext}");
+    validate_storage_key(&storage_key)?;
+
+    let r2_upload_id = services
+        .storage
+        .create_multipart(&storage_key, canonical_mime)
+        .await?;
+
+    let media_type = infer_media_type(canonical_mime);
+    let now = services.now_rfc3339();
+    let clean_name: String = body
+        .filename
+        .chars()
+        .filter(|c| !matches!(c, '/' | '\\' | '\0'))
+        .take(200)
+        .collect();
+
+    services
+        .db
+        .execute(
+            "INSERT INTO media \
+             (id, organization_id, folder_id, storage_key, original_name, mime_type, media_type, \
+              file_size, sha256, alt_text, tags_json, status, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'processing', ?)",
+            &[
+                DbValue::from(id.clone()),
+                DbValue::from(ctx.org_id.clone()),
+                DbValue::from(body.folder_id),
+                DbValue::from(storage_key.clone()),
+                DbValue::from(if clean_name.is_empty() {
+                    "video".into()
+                } else {
+                    clean_name
+                }),
+                DbValue::from(canonical_mime),
+                DbValue::from(media_type),
+                DbValue::from(format!("mp:{r2_upload_id}")),
+                DbValue::from(body.alt_text),
+                DbValue::from(serde_json::to_string(&body.tags).unwrap_or_else(|_| "[]".into())),
+                DbValue::from(now),
+            ],
+        )
+        .await?;
+
+    Ok(ApiResponse::created(&json!({
+        "upload_id": id,
+        "media_id": id,
+        "storage_key": storage_key,
+        "mime_type": canonical_mime,
+        "recommended_part_size_bytes": 10 * 1024 * 1024,
+    })))
+}
+
+pub async fn handle_multipart_subroute(
+    services: &AppServices,
+    ctx: &AuthContext,
+    req: &ApiRequest,
+    method: &str,
+    rest: &str,
+) -> Result<ApiResponse, AppError> {
+    if !ctx.role.can_edit_posts() {
+        return Err(AppError::Forbidden(
+            "Insufficient permissions to upload media".into(),
+        ));
+    }
+
+    if let Some((upload_id, sub)) = rest.split_once('/') {
+        if method == "PUT" {
+            if let Some(part_str) = sub.strip_prefix("part/") {
+                let part_number: u16 = part_str
+                    .parse()
+                    .map_err(|_| AppError::BadRequest("Invalid part_number (1..10000)".into()))?;
+                return multipart_upload_part(services, ctx, upload_id, part_number, req).await;
+            }
+        } else if method == "POST" && sub == "complete" {
+            return multipart_complete(services, ctx, upload_id, req).await;
+        }
+    } else if method == "DELETE" && !rest.is_empty() {
+        return multipart_abort(services, ctx, rest).await;
+    }
+
+    Err(AppError::NotFound(
+        "Multipart upload route not found".into(),
+    ))
+}
+
+async fn load_active_multipart(
+    services: &AppServices,
+    ctx: &AuthContext,
+    media_id: &str,
+) -> Result<(String, String, String), AppError> {
+    let row = services
+        .db
+        .query_one(
+            "SELECT storage_key, mime_type, sha256 FROM media \
+             WHERE id = ? AND organization_id = ? AND status = 'processing' AND deleted_at IS NULL",
+            &[DbValue::from(media_id), DbValue::from(ctx.org_id.clone())],
+        )
+        .await?
+        .ok_or_else(|| {
+            AppError::NotFound("Active multipart upload not found in workspace".into())
+        })?;
+    let storage_key = row.req_str("storage_key")?;
+    let mime_type = row.req_str("mime_type")?;
+    let raw_mp = row.get_str("sha256").unwrap_or_default();
+    let r2_upload_id = raw_mp
+        .strip_prefix("mp:")
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::BadRequest("Upload session is not a multipart upload".into()))?
+        .to_string();
+    Ok((storage_key, mime_type, r2_upload_id))
+}
+
+async fn multipart_upload_part(
+    services: &AppServices,
+    ctx: &AuthContext,
+    media_id: &str,
+    part_number: u16,
+    req: &ApiRequest,
+) -> Result<ApiResponse, AppError> {
+    if part_number == 0 || part_number > 10_000 {
+        return Err(AppError::BadRequest(
+            "part_number must be between 1 and 10000".into(),
+        ));
+    }
+    if req.body.is_empty() {
+        return Err(AppError::BadRequest("Part body cannot be empty".into()));
+    }
+
+    let (storage_key, mime_type, r2_upload_id) =
+        load_active_multipart(services, ctx, media_id).await?;
+
+    // Verify magic bytes on the first chunk to prevent spoofed HTML/SVG/JS uploads
+    if part_number == 1 {
+        verify_magic_bytes(&mime_type, &req.body)?;
+    }
+
+    let byte_len = req.body.len();
+    let uploaded = services
+        .storage
+        .upload_part(&storage_key, &r2_upload_id, part_number, req.body.clone())
+        .await?;
+
+    Ok(ApiResponse::ok(&json!({
+        "part_number": uploaded.part_number,
+        "etag": uploaded.etag,
+        "bytes": byte_len,
+    })))
+}
+
+#[derive(Deserialize)]
+struct MultipartCompleteReq {
+    parts: Vec<UploadedPartInfo>,
+    schedule: Option<ScheduleUploadSpec>,
+}
+
+async fn multipart_complete(
+    services: &AppServices,
+    ctx: &AuthContext,
+    media_id: &str,
+    req: &ApiRequest,
+) -> Result<ApiResponse, AppError> {
+    let body: MultipartCompleteReq = req.json()?;
+    if body.parts.is_empty() {
+        return Err(AppError::BadRequest(
+            "parts list must contain at least one uploaded part".into(),
+        ));
+    }
+
+    let (storage_key, mime_type, r2_upload_id) =
+        load_active_multipart(services, ctx, media_id).await?;
+
+    let total_size = services
+        .storage
+        .complete_multipart(&storage_key, &mime_type, &r2_upload_id, body.parts)
+        .await?;
+
+    services
+        .db
+        .execute(
+            "UPDATE media SET status = 'ready', file_size = ?, sha256 = NULL \
+             WHERE id = ? AND organization_id = ?",
+            &[
+                DbValue::from(total_size as i64),
+                DbValue::from(media_id),
+                DbValue::from(ctx.org_id.clone()),
+            ],
+        )
+        .await?;
+
+    let row = services
+        .db
+        .query_one(
+            "SELECT * FROM media WHERE id = ?",
+            &[DbValue::from(media_id)],
+        )
+        .await?
+        .ok_or_else(|| AppError::Internal("Failed to load finalized media".into()))?;
     let dto = MediaDto::from_row(&row, |k| services.storage.public_url(k))?;
-    Ok(ApiResponse::created(&json!({ "media": dto })))
+
+    let scheduled = match body.schedule {
+        Some(spec) => Some(schedule_uploaded_media(services, ctx, &dto.id, spec).await?),
+        None => None,
+    };
+
+    Ok(ApiResponse::ok(&json!({
+        "id": dto.id,
+        "path": dto.url,
+        "url": dto.url,
+        "media": dto,
+        "scheduled": scheduled,
+    })))
+}
+
+async fn multipart_abort(
+    services: &AppServices,
+    ctx: &AuthContext,
+    media_id: &str,
+) -> Result<ApiResponse, AppError> {
+    if let Ok((storage_key, _mime_type, r2_upload_id)) =
+        load_active_multipart(services, ctx, media_id).await
+    {
+        let _ = services
+            .storage
+            .abort_multipart(&storage_key, &r2_upload_id)
+            .await;
+        let now = services.now_rfc3339();
+        let _ = services
+            .db
+            .execute(
+                "UPDATE media SET status = 'error', processing_error = 'aborted', deleted_at = ? \
+                 WHERE id = ? AND organization_id = ?",
+                &[
+                    DbValue::from(now),
+                    DbValue::from(media_id),
+                    DbValue::from(ctx.org_id.clone()),
+                ],
+            )
+            .await;
+    }
+    Ok(ApiResponse::ok(&json!({ "ok": true })))
 }
 
 #[derive(Deserialize)]

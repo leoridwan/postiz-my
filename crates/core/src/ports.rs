@@ -209,6 +209,13 @@ pub trait Database: Send + Sync {
     }
 }
 
+/// Metadata for one uploaded chunk of a multipart object upload.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UploadedPartInfo {
+    pub part_number: u16,
+    pub etag: String,
+}
+
 /// Binary media object storage port (Local filesystem / S3 / Cloudflare R2).
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -224,6 +231,41 @@ pub trait ObjectStorage: Send + Sync {
     ) -> Result<Vec<u8>, AppError>;
     async fn delete(&self, key: &str) -> Result<(), AppError>;
     fn public_url(&self, key: &str) -> String;
+
+    /// Initiate a chunked multipart upload for large videos (R2 native multipart / Local FS parts).
+    async fn create_multipart(&self, _key: &str, _content_type: &str) -> Result<String, AppError> {
+        Err(AppError::BadRequest(
+            "Chunked multipart uploads require R2 or local filesystem storage".into(),
+        ))
+    }
+
+    async fn upload_part(
+        &self,
+        _key: &str,
+        _upload_id: &str,
+        _part_number: u16,
+        _bytes: Vec<u8>,
+    ) -> Result<UploadedPartInfo, AppError> {
+        Err(AppError::BadRequest(
+            "Chunked multipart uploads require R2 or local filesystem storage".into(),
+        ))
+    }
+
+    async fn complete_multipart(
+        &self,
+        _key: &str,
+        _content_type: &str,
+        _upload_id: &str,
+        _parts: Vec<UploadedPartInfo>,
+    ) -> Result<u64, AppError> {
+        Err(AppError::BadRequest(
+            "Chunked multipart uploads require R2 or local filesystem storage".into(),
+        ))
+    }
+
+    async fn abort_multipart(&self, _key: &str, _upload_id: &str) -> Result<(), AppError> {
+        Ok(())
+    }
 }
 
 /// Outbound HTTP request/response types for fetch-only Wasm + native reqwest compatibility.

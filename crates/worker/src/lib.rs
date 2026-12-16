@@ -14,6 +14,7 @@ use postiz_core::jobs::{dispatch_queue_message, run_scheduler_tick, AppServices,
 use postiz_core::ports::{
     ApiRequest, ApiResponse, AppConfig, AppError, Clock, Database, DbRow, DbValue, HttpBody,
     HttpClient, HttpMethod, HttpRequest, HttpResponse, JobQueue, ObjectStorage, QueueMessage,
+    UploadedPartInfo,
 };
 use postiz_core::providers::ProviderRegistry;
 use postiz_core::security::{validate_outbound_url, validate_storage_key};
@@ -226,6 +227,86 @@ impl ObjectStorage for R2ObjectStorage {
 
     fn public_url(&self, key: &str) -> String {
         format!("{}/{key}", self.public_base_url)
+    }
+
+    async fn create_multipart(
+        &self,
+        key: &str,
+        content_type: &str,
+    ) -> std::result::Result<String, AppError> {
+        validate_storage_key(key)?;
+        let mp = self
+            .bucket
+            .0
+            .create_multipart_upload(key)
+            .http_metadata(HttpMetadata {
+                content_type: Some(content_type.to_string()),
+                ..Default::default()
+            })
+            .execute()
+            .await
+            .map_err(|e| AppError::Storage(format!("R2 create_multipart failed: {e}")))?;
+        Ok(mp.upload_id().await)
+    }
+
+    async fn upload_part(
+        &self,
+        key: &str,
+        upload_id: &str,
+        part_number: u16,
+        bytes: Vec<u8>,
+    ) -> std::result::Result<UploadedPartInfo, AppError> {
+        validate_storage_key(key)?;
+        let mp = self
+            .bucket
+            .0
+            .resume_multipart_upload(key, upload_id)
+            .map_err(|e| AppError::Storage(format!("R2 resume_multipart failed: {e}")))?;
+        let uploaded = mp
+            .upload_part(part_number, bytes)
+            .await
+            .map_err(|e| AppError::Storage(format!("R2 upload_part {part_number} failed: {e}")))?;
+        Ok(UploadedPartInfo {
+            part_number: uploaded.part_number(),
+            etag: uploaded.etag(),
+        })
+    }
+
+    async fn complete_multipart(
+        &self,
+        key: &str,
+        _content_type: &str,
+        upload_id: &str,
+        mut parts: Vec<UploadedPartInfo>,
+    ) -> std::result::Result<u64, AppError> {
+        validate_storage_key(key)?;
+        parts.sort_by_key(|p| p.part_number);
+        let mp = self
+            .bucket
+            .0
+            .resume_multipart_upload(key, upload_id)
+            .map_err(|e| AppError::Storage(format!("R2 resume_multipart failed: {e}")))?;
+        let r2_parts: Vec<UploadedPart> = parts
+            .into_iter()
+            .map(|p| UploadedPart::new(p.part_number, p.etag))
+            .collect();
+        let obj = mp
+            .complete(r2_parts)
+            .await
+            .map_err(|e| AppError::Storage(format!("R2 complete_multipart failed: {e}")))?;
+        Ok(obj.size())
+    }
+
+    async fn abort_multipart(
+        &self,
+        key: &str,
+        upload_id: &str,
+    ) -> std::result::Result<(), AppError> {
+        validate_storage_key(key)?;
+        if let Ok(mp) = self.bucket.0.resume_multipart_upload(key, upload_id) {
+            let _ = mp.abort().await;
+        }
+        Ok(())
     }
 }
 
@@ -780,8 +861,15 @@ async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response> {
     }
 
     // S-3: Guard Cloudflare Worker 128 MB isolate memory against unbounded request bodies
-    let max_body_bytes: usize = if path == "/api/v1/media/upload" {
-        25 * 1024 * 1024 // 25 MiB cap for edge media uploads
+    let is_media_upload = path == "/api/v1/media/upload"
+        || path == "/public/v1/upload"
+        || path == "/public/v1/media/upload"
+        || path == "/public/v1/upload-and-schedule"
+        || path == "/public/v1/media/upload-and-schedule"
+        || path.starts_with("/public/v1/media/multipart/")
+        || path.starts_with("/api/v1/media/multipart/");
+    let max_body_bytes: usize = if is_media_upload {
+        50 * 1024 * 1024 // 50 MiB single-request cap (use /media/multipart/* for 50-500+ MiB videos)
     } else {
         2 * 1024 * 1024 // 2 MiB cap for JSON / CSV API requests
     };

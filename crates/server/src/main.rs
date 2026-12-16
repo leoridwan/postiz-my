@@ -986,4 +986,330 @@ mod security_regression_tests {
         assert_eq!(st, 200);
         assert_eq!(eg_upd["queue"]["paused"], json!(true));
     }
+
+    #[tokio::test]
+    async fn public_api_direct_upload_and_schedule_tests() {
+        let mut svc = build_test_services();
+        let tmp_uploads = std::env::temp_dir().join(format!("postiz_upload_test_{}", svc.new_id()));
+        let storage = Arc::new(
+            storage::LocalFileStorage::new(tmp_uploads.clone(), "https://app.example.com".into())
+                .unwrap(),
+        );
+        svc.storage = storage;
+
+        // Register Org A and Org B, connect a channel in Org A, and mint Public API keys.
+        let (st, reg_a, _) = call_api(
+            &svc,
+            "POST",
+            "/api/v1/auth/register",
+            None,
+            Some(json!({ "email": "up-a@test.local", "password": "password123", "name": "Uploader A" })),
+        )
+        .await;
+        assert_eq!(st, 201);
+        let tok_a = reg_a["token"].as_str().unwrap().to_string();
+
+        let (st, reg_b, _) = call_api(
+            &svc,
+            "POST",
+            "/api/v1/auth/register",
+            None,
+            Some(json!({ "email": "up-b@test.local", "password": "password123", "name": "Uploader B" })),
+        )
+        .await;
+        assert_eq!(st, 201);
+        let tok_b = reg_b["token"].as_str().unwrap().to_string();
+
+        let (st, ch_a, _) = call_api(
+            &svc,
+            "POST",
+            "/api/v1/integrations/demo-connect",
+            Some(&tok_a),
+            Some(json!({ "provider_id": "youtube" })),
+        )
+        .await;
+        assert_eq!(st, 201);
+        let ch_a_id = ch_a["integration"]["id"].as_str().unwrap().to_string();
+
+        let (st, key_a_res, _) = call_api(
+            &svc,
+            "POST",
+            "/api/v1/orgs/api-key/rotate",
+            Some(&tok_a),
+            None,
+        )
+        .await;
+        assert_eq!(st, 200);
+        let api_key_a = key_a_res["api_key"].as_str().unwrap().to_string();
+
+        let (st, key_b_res, _) = call_api(
+            &svc,
+            "POST",
+            "/api/v1/orgs/api-key/rotate",
+            Some(&tok_b),
+            None,
+        )
+        .await;
+        assert_eq!(st, 200);
+        let api_key_b = key_b_res["api_key"].as_str().unwrap().to_string();
+
+        // 1. Unauthenticated call to /public/v1/upload-and-schedule must be rejected with 401
+        let unauth_resp = handle_request(
+            &svc,
+            ApiRequest {
+                method: "POST".into(),
+                path: "/public/v1/upload-and-schedule".into(),
+                query: HashMap::new(),
+                headers: HashMap::new(),
+                body: Vec::new(),
+            },
+        )
+        .await;
+        assert_eq!(unauth_resp.status, 401);
+
+        // Minimal valid ISO-BMFF MP4 header (`ftypisom`) + payload bytes
+        let mut fake_mp4 = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2mp41".to_vec();
+        fake_mp4.extend_from_slice(&[0xAB; 64]);
+
+        // 2. Spoofed HTML with video/mp4 Content-Type must be rejected by magic-byte check
+        let mut bad_hdrs = HashMap::new();
+        bad_hdrs.insert("authorization".into(), format!("Bearer {api_key_a}"));
+        bad_hdrs.insert("content-type".into(), "video/mp4".into());
+        bad_hdrs.insert("x-filename".into(), "evil.mp4".into());
+        let bad_resp = handle_request(
+            &svc,
+            ApiRequest {
+                method: "POST".into(),
+                path: "/public/v1/upload".into(),
+                query: HashMap::new(),
+                headers: bad_hdrs,
+                body: b"<html><script>alert(1)</script></html>".to_vec(),
+            },
+        )
+        .await;
+        assert_eq!(bad_resp.status, 400);
+
+        // 3. Raw binary direct upload via /public/v1/upload
+        let mut raw_hdrs = HashMap::new();
+        raw_hdrs.insert("x-api-key".into(), api_key_a.clone());
+        raw_hdrs.insert("content-type".into(), "video/mp4".into());
+        let mut raw_q = HashMap::new();
+        raw_q.insert("filename".into(), "clip.mp4".into());
+        let raw_resp = handle_request(
+            &svc,
+            ApiRequest {
+                method: "POST".into(),
+                path: "/public/v1/upload".into(),
+                query: raw_q,
+                headers: raw_hdrs,
+                body: fake_mp4.clone(),
+            },
+        )
+        .await;
+        assert_eq!(raw_resp.status, 201);
+        let raw_json: Value = serde_json::from_slice(&raw_resp.body).unwrap();
+        assert!(raw_json["id"].is_string());
+        let raw_key = raw_json["media"]["storage_key"].as_str().unwrap();
+        let dl_resp = handle_request(
+            &svc,
+            ApiRequest {
+                method: "GET".into(),
+                path: format!("/media/files/{raw_key}"),
+                query: HashMap::new(),
+                headers: HashMap::new(),
+                body: Vec::new(),
+            },
+        )
+        .await;
+        assert_eq!(dl_resp.status, 200);
+        assert_eq!(dl_resp.body, fake_mp4);
+
+        // 4. One-shot multipart/form-data upload + auto-schedule (`integration_ids=all`, auto slot)
+        let boundary = "----PostizTestBoundary7MA4YWxkTrZu0gW";
+        let mut mp_body = Vec::new();
+        mp_body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"content\"\r\n\r\nAuto-scheduled video caption!\r\n"
+            )
+            .as_bytes(),
+        );
+        mp_body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"integration_ids\"\r\n\r\nall\r\n"
+            )
+            .as_bytes(),
+        );
+        mp_body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"mode\"\r\n\r\nschedule\r\n"
+            )
+            .as_bytes(),
+        );
+        mp_body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"short.mp4\"\r\nContent-Type: video/mp4\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        mp_body.extend_from_slice(&fake_mp4);
+        mp_body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+        let mut mp_hdrs = HashMap::new();
+        mp_hdrs.insert("authorization".into(), format!("Bearer {api_key_a}"));
+        mp_hdrs.insert(
+            "content-type".into(),
+            format!("multipart/form-data; boundary={boundary}"),
+        );
+        let sched_resp = handle_request(
+            &svc,
+            ApiRequest {
+                method: "POST".into(),
+                path: "/public/v1/upload-and-schedule".into(),
+                query: HashMap::new(),
+                headers: mp_hdrs,
+                body: mp_body,
+            },
+        )
+        .await;
+        assert_eq!(
+            sched_resp.status,
+            201,
+            "upload-and-schedule failed: {}",
+            String::from_utf8_lossy(&sched_resp.body)
+        );
+        let sched_json: Value = serde_json::from_slice(&sched_resp.body).unwrap();
+        assert!(sched_json["media"]["id"].is_string());
+        let posts = sched_json["posts"].as_array().unwrap();
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0]["state"], json!("QUEUE"));
+        assert_eq!(posts[0]["integration_id"], json!(ch_a_id));
+        assert!(posts[0]["publish_at"].as_str().unwrap().contains('T'));
+
+        // 5. 3-step chunked multipart upload + cross-tenant isolation + complete with auto-schedule
+        let mut init_hdrs = HashMap::new();
+        init_hdrs.insert("authorization".into(), format!("Bearer {api_key_a}"));
+        let init_resp = handle_request(
+            &svc,
+            ApiRequest {
+                method: "POST".into(),
+                path: "/public/v1/media/multipart/init".into(),
+                query: HashMap::new(),
+                headers: init_hdrs,
+                body: serde_json::to_vec(&json!({
+                    "filename": "big-video.mp4",
+                    "content_type": "video/mp4"
+                }))
+                .unwrap(),
+            },
+        )
+        .await;
+        assert_eq!(init_resp.status, 201);
+        let init_json: Value = serde_json::from_slice(&init_resp.body).unwrap();
+        let upload_id = init_json["upload_id"].as_str().unwrap().to_string();
+
+        // Org B must NOT be allowed to upload parts to Org A's upload_id
+        let mut cross_hdrs = HashMap::new();
+        cross_hdrs.insert("authorization".into(), format!("Bearer {api_key_b}"));
+        let cross_resp = handle_request(
+            &svc,
+            ApiRequest {
+                method: "PUT".into(),
+                path: format!("/public/v1/media/multipart/{upload_id}/part/1"),
+                query: HashMap::new(),
+                headers: cross_hdrs,
+                body: fake_mp4.clone(),
+            },
+        )
+        .await;
+        assert_eq!(cross_resp.status, 404);
+
+        // Org A uploads Part 1 and Part 2
+        let part2 = vec![0xCDu8; 48];
+        let mut p1_hdrs = HashMap::new();
+        p1_hdrs.insert("authorization".into(), format!("Bearer {api_key_a}"));
+        let p1_resp = handle_request(
+            &svc,
+            ApiRequest {
+                method: "PUT".into(),
+                path: format!("/public/v1/media/multipart/{upload_id}/part/1"),
+                query: HashMap::new(),
+                headers: p1_hdrs,
+                body: fake_mp4.clone(),
+            },
+        )
+        .await;
+        assert_eq!(p1_resp.status, 200);
+        let p1_json: Value = serde_json::from_slice(&p1_resp.body).unwrap();
+
+        let mut p2_hdrs = HashMap::new();
+        p2_hdrs.insert("authorization".into(), format!("Bearer {api_key_a}"));
+        let p2_resp = handle_request(
+            &svc,
+            ApiRequest {
+                method: "PUT".into(),
+                path: format!("/public/v1/media/multipart/{upload_id}/part/2"),
+                query: HashMap::new(),
+                headers: p2_hdrs,
+                body: part2.clone(),
+            },
+        )
+        .await;
+        assert_eq!(p2_resp.status, 200);
+        let p2_json: Value = serde_json::from_slice(&p2_resp.body).unwrap();
+
+        // Complete multipart upload and auto-schedule in one call
+        let mut comp_hdrs = HashMap::new();
+        comp_hdrs.insert("authorization".into(), format!("Bearer {api_key_a}"));
+        let comp_resp = handle_request(
+            &svc,
+            ApiRequest {
+                method: "POST".into(),
+                path: format!("/public/v1/media/multipart/{upload_id}/complete"),
+                query: HashMap::new(),
+                headers: comp_hdrs,
+                body: serde_json::to_vec(&json!({
+                    "parts": [
+                        { "part_number": 1, "etag": p1_json["etag"] },
+                        { "part_number": 2, "etag": p2_json["etag"] }
+                    ],
+                    "schedule": {
+                        "integration_ids": ["all"],
+                        "content": "Chunked 4K video ready!",
+                        "mode": "schedule"
+                    }
+                }))
+                .unwrap(),
+            },
+        )
+        .await;
+        assert_eq!(
+            comp_resp.status,
+            200,
+            "multipart complete failed: {}",
+            String::from_utf8_lossy(&comp_resp.body)
+        );
+        let comp_json: Value = serde_json::from_slice(&comp_resp.body).unwrap();
+        let assembled_key = comp_json["media"]["storage_key"].as_str().unwrap();
+        assert_eq!(comp_json["scheduled"]["posts"].as_array().unwrap().len(), 1);
+        assert_eq!(comp_json["scheduled"]["posts"][0]["state"], json!("QUEUE"));
+
+        // Verify downloaded assembled bytes equal part1 || part2
+        let dl_assembled = handle_request(
+            &svc,
+            ApiRequest {
+                method: "GET".into(),
+                path: format!("/media/files/{assembled_key}"),
+                query: HashMap::new(),
+                headers: HashMap::new(),
+                body: Vec::new(),
+            },
+        )
+        .await;
+        assert_eq!(dl_assembled.status, 200);
+        let mut expected_assembled = fake_mp4.clone();
+        expected_assembled.extend_from_slice(&part2);
+        assert_eq!(dl_assembled.body, expected_assembled);
+
+        let _ = std::fs::remove_dir_all(&tmp_uploads);
+    }
 }

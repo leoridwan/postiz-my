@@ -239,15 +239,34 @@ pub async fn handle_public_v1(
         ("GET", "/public/v1/integrations") => integrations::list_integrations(services, ctx).await,
         ("GET", "/public/v1/posts") => posts::list_posts(services, ctx, req).await,
         ("POST", "/public/v1/posts") => posts::create_posts(services, ctx, req).await,
+        ("GET", "/public/v1/find-slot") => posts::find_slot(services, ctx, req).await,
         ("GET", "/public/v1/media") => media::list_media(services, ctx, req).await,
+        ("POST", "/public/v1/upload") | ("POST", "/public/v1/media/upload") => {
+            media::upload_media(services, ctx, req).await
+        }
+        ("POST", "/public/v1/upload-and-schedule")
+        | ("POST", "/public/v1/media/upload-and-schedule") => {
+            media::upload_and_schedule(services, ctx, req).await
+        }
+        ("POST", "/public/v1/media/multipart/init") => {
+            media::multipart_init(services, ctx, req).await
+        }
         ("POST", "/public/v1/media/from-url") => {
             media::import_media_from_url(services, ctx, req).await
         }
         ("GET", "/public/v1/analytics/overview") => analytics::overview(services, ctx, req).await,
         _ => {
-            if let Some(id) = path.strip_prefix("/public/v1/posts/") {
-                if method == "DELETE" && !id.contains('/') {
-                    return posts::delete_post(services, ctx, id, req).await;
+            if let Some(rest) = path.strip_prefix("/public/v1/media/multipart/") {
+                return media::handle_multipart_subroute(services, ctx, req, method, rest).await;
+            }
+            if let Some(rest) = path.strip_prefix("/public/v1/posts/") {
+                if let Some(id) = rest.strip_suffix("/publish-now") {
+                    if method == "POST" && !id.contains('/') {
+                        return posts::publish_now(services, ctx, id).await;
+                    }
+                }
+                if method == "DELETE" && !rest.contains('/') {
+                    return posts::delete_post(services, ctx, rest, req).await;
                 }
             }
             Err(AppError::NotFound(format!(

@@ -252,7 +252,7 @@ async fn calendar_posts(
     Ok(ApiResponse::ok(&json!({ "posts": posts })))
 }
 
-async fn find_slot(
+pub async fn find_slot(
     services: &AppServices,
     ctx: &AuthContext,
     req: &ApiRequest,
@@ -1101,7 +1101,7 @@ async fn reschedule_post(
     Ok(ApiResponse::ok(&json!({ "ok": true })))
 }
 
-async fn publish_now(
+pub async fn publish_now(
     services: &AppServices,
     ctx: &AuthContext,
     id: &str,

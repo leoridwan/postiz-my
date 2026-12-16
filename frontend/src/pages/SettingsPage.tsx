@@ -780,12 +780,119 @@ export function SettingsPage() {
                   </div>
                 )}
 
-                <div className="mt-5 space-y-2">
-                  <p className="text-xs font-bold text-fg">Quick cURL Example</p>
-                  <pre className="overflow-x-auto rounded-xl border border-subtle bg-panel p-3 font-mono text-[11px] text-muted">
+                <div className="mt-5 space-y-4">
+                  <div className="rounded-xl border border-brand/30 bg-brand-soft/40 p-3.5 text-xs text-fg">
+                    <p className="font-bold">Unattended Direct Video Upload &amp; Auto-Scheduling</p>
+                    <p className="mt-1 text-muted">
+                      Send videos or images directly from scripts, n8n, or CLI using your API key (no browser login or approval prompt).
+                      Scheduled posts are stored in R2 + D1 and published automatically in the cloud even when your PC is off.
+                    </p>
+                  </div>
+
+                  {/* 1. List Channels */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-fg">1. List Connected Channels (get integration IDs)</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const cmd = `curl -H "Authorization: Bearer ${newApiKey || '<YOUR_ORG_API_KEY>'}" \\\n  "${window.location.origin}/public/v1/integrations"`;
+                          void navigator.clipboard?.writeText(cmd);
+                          toast('Copied channels cURL!', 'success');
+                        }}
+                        className="btn-secondary px-2 py-1 text-[11px]"
+                      >
+                        <Copy className="h-3 w-3" /> Copy
+                      </button>
+                    </div>
+                    <pre className="overflow-x-auto rounded-xl border border-subtle bg-panel p-3 font-mono text-[11px] text-muted">
 {`curl -H "Authorization: Bearer ${newApiKey || '<YOUR_ORG_API_KEY>'}" \\
   "${window.location.origin}/public/v1/integrations"`}
-                  </pre>
+                    </pre>
+                  </div>
+
+                  {/* 2. One-Shot Direct Upload + Schedule */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-fg">2. Direct Video Upload + Auto-Schedule (1 Command, up to 50 MiB)</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const cmd = `curl -X POST "${window.location.origin}/public/v1/upload-and-schedule" \\\n  -H "Authorization: Bearer ${newApiKey || '<YOUR_ORG_API_KEY>'}" \\\n  -F "file=@video.mp4" \\\n  -F "content=My automated video post!" \\\n  -F "integration_ids=all" \\\n  -F "mode=schedule"`;
+                          void navigator.clipboard?.writeText(cmd);
+                          toast('Copied upload-and-schedule cURL!', 'success');
+                        }}
+                        className="btn-secondary px-2 py-1 text-[11px]"
+                      >
+                        <Copy className="h-3 w-3" /> Copy
+                      </button>
+                    </div>
+                    <pre className="overflow-x-auto rounded-xl border border-subtle bg-panel p-3 font-mono text-[11px] text-muted">
+{`curl -X POST "${window.location.origin}/public/v1/upload-and-schedule" \\
+  -H "Authorization: Bearer ${newApiKey || '<YOUR_ORG_API_KEY>'}" \\
+  -F "file=@video.mp4" \\
+  -F "content=My automated video post!" \\
+  -F "integration_ids=all" \\
+  -F "mode=schedule" \\
+  # Optional: -F "publish_at=2026-12-20T14:00:00Z" (omit to auto-pick next slot)
+  # Optional: -F "mode=now" to publish immediately, or -F "integration_ids=<ID1>,<ID2>"`}
+                    </pre>
+                  </div>
+
+                  {/* 3. Raw Binary Upload */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-fg">3. Direct Media-Only Upload (multipart or raw binary)</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const cmd = `curl -X POST "${window.location.origin}/public/v1/upload?filename=video.mp4" \\\n  -H "Authorization: Bearer ${newApiKey || '<YOUR_ORG_API_KEY>'}" \\\n  -H "Content-Type: video/mp4" \\\n  --data-binary "@video.mp4"`;
+                          void navigator.clipboard?.writeText(cmd);
+                          toast('Copied direct upload cURL!', 'success');
+                        }}
+                        className="btn-secondary px-2 py-1 text-[11px]"
+                      >
+                        <Copy className="h-3 w-3" /> Copy
+                      </button>
+                    </div>
+                    <pre className="overflow-x-auto rounded-xl border border-subtle bg-panel p-3 font-mono text-[11px] text-muted">
+{`curl -X POST "${window.location.origin}/public/v1/upload?filename=video.mp4" \\
+  -H "Authorization: Bearer ${newApiKey || '<YOUR_ORG_API_KEY>'}" \\
+  -H "Content-Type: video/mp4" \\
+  --data-binary "@video.mp4"`}
+                    </pre>
+                  </div>
+
+                  {/* 4. Chunked Multipart Upload for Large Videos */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-fg">4. Large Videos (50–500+ MiB Chunked R2 Multipart Upload)</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const cmd = `# Step 1: Init\nINIT=$(curl -sS -X POST "${window.location.origin}/public/v1/media/multipart/init" \\\n  -H "Authorization: Bearer ${newApiKey || '<YOUR_ORG_API_KEY>'}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"filename":"big-video.mp4","content_type":"video/mp4"}')\n# Step 2: Upload 10 MiB parts via PUT /public/v1/media/multipart/<upload_id>/part/<1..N>\n# Step 3: Complete & auto-schedule via POST /public/v1/media/multipart/<upload_id>/complete`;
+                          void navigator.clipboard?.writeText(cmd);
+                          toast('Copied chunked upload template!', 'success');
+                        }}
+                        className="btn-secondary px-2 py-1 text-[11px]"
+                      >
+                        <Copy className="h-3 w-3" /> Copy
+                      </button>
+                    </div>
+                    <pre className="overflow-x-auto rounded-xl border border-subtle bg-panel p-3 font-mono text-[11px] text-muted">
+{`# 1) Initialize upload (returns upload_id)
+POST ${window.location.origin}/public/v1/media/multipart/init
+  {"filename":"big-video.mp4","content_type":"video/mp4"}
+
+# 2) Upload 10 MiB binary parts (each returns {part_number, etag})
+PUT  ${window.location.origin}/public/v1/media/multipart/<upload_id>/part/1
+
+# 3) Complete & optionally auto-schedule in one call
+POST ${window.location.origin}/public/v1/media/multipart/<upload_id>/complete
+  {"parts":[{"part_number":1,"etag":"..."}],"schedule":{"integration_ids":["all"],"content":"Caption","mode":"schedule"}}`}
+                    </pre>
+                  </div>
+
                   <a
                     href="/api/docs"
                     target="_blank"

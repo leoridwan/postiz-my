@@ -188,7 +188,32 @@ pub fn openapi_spec_response(services: &AppServices) -> ApiResponse {
         (
             "/api/v1/media/upload",
             "post",
-            "Upload media via multipart/form-data or JSON base64",
+            "Upload media via multipart/form-data, raw binary body, or JSON base64",
+        ),
+        (
+            "/api/v1/media/upload-and-schedule",
+            "post",
+            "Upload media/video and immediately schedule/publish in one call",
+        ),
+        (
+            "/api/v1/media/multipart/init",
+            "post",
+            "Start chunked multipart upload for large videos (50-500+ MiB)",
+        ),
+        (
+            "/api/v1/media/multipart/{upload_id}/part/{part_number}",
+            "put",
+            "Upload one binary chunk of a multipart video upload",
+        ),
+        (
+            "/api/v1/media/multipart/{upload_id}/complete",
+            "post",
+            "Assemble multipart video upload and optionally auto-schedule",
+        ),
+        (
+            "/api/v1/media/multipart/{upload_id}",
+            "delete",
+            "Abort an in-progress multipart upload",
         ),
         (
             "/api/v1/media/from-url",
@@ -249,6 +274,56 @@ pub fn openapi_spec_response(services: &AppServices) -> ApiResponse {
             "Public API v1 create/schedule post",
         ),
         ("/public/v1/media", "get", "Public API v1 list media"),
+        (
+            "/public/v1/upload",
+            "post",
+            "Public API v1 direct media/video upload (multipart/form-data, raw binary, or JSON base64)",
+        ),
+        (
+            "/public/v1/media/upload",
+            "post",
+            "Public API v1 direct media/video upload (alias of /public/v1/upload)",
+        ),
+        (
+            "/public/v1/upload-and-schedule",
+            "post",
+            "Public API v1 one-shot video/media upload + automatic scheduling or publishing",
+        ),
+        (
+            "/public/v1/media/upload-and-schedule",
+            "post",
+            "Public API v1 one-shot upload + schedule (alias)",
+        ),
+        (
+            "/public/v1/media/multipart/init",
+            "post",
+            "Public API v1 initialize chunked multipart upload for large videos (50-500+ MiB)",
+        ),
+        (
+            "/public/v1/media/multipart/{upload_id}/part/{part_number}",
+            "put",
+            "Public API v1 upload a binary chunk (1..10000) for a multipart upload",
+        ),
+        (
+            "/public/v1/media/multipart/{upload_id}/complete",
+            "post",
+            "Public API v1 complete multipart upload and optionally schedule across channels",
+        ),
+        (
+            "/public/v1/media/multipart/{upload_id}",
+            "delete",
+            "Public API v1 abort an in-progress multipart upload",
+        ),
+        (
+            "/public/v1/find-slot",
+            "get",
+            "Public API v1 find next open posting slot",
+        ),
+        (
+            "/public/v1/posts/{id}/publish-now",
+            "post",
+            "Public API v1 immediately publish an existing post",
+        ),
         (
             "/public/v1/analytics/overview",
             "get",
