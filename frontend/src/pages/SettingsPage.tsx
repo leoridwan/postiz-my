@@ -83,6 +83,50 @@ export function SettingsPage() {
 
   // Public API Key
   const [newApiKey, setNewApiKey] = useState<string | null>(null);
+  const [rotatingKey, setRotatingKey] = useState(false);
+  const [confirmRotateKey, setConfirmRotateKey] = useState(false);
+  const [apiKeyError, setApiKeyError] = useState<string | null>(null);
+
+  const handleRotateApiKey = async () => {
+    setRotatingKey(true);
+    setApiKeyError(null);
+    try {
+      const res = await api.rotateApiKey();
+      if (!res?.api_key) {
+        throw new Error('Server did not return a new API key');
+      }
+      setNewApiKey(res.api_key);
+      setConfirmRotateKey(false);
+      void refreshMe();
+      toast('API key generated — copy it now, it is shown only once!', 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Key rotation failed';
+      setApiKeyError(msg);
+      toast(msg, 'error');
+    } finally {
+      setRotatingKey(false);
+    }
+  };
+
+  const copyApiKey = async (value: string) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(value);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = value;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      toast('API key copied to clipboard!', 'success');
+    } catch {
+      toast('Could not copy automatically — select the key text and press Ctrl+C', 'warning');
+    }
+  };
 
   useEffect(() => {
     setName(user?.name || '');
@@ -664,40 +708,71 @@ export function SettingsPage() {
                     <h3 className="text-sm font-bold text-fg">Public REST API v1 Key</h3>
                     <p className="text-xs text-muted">
                       Keys are stored hashed (SHA-256). Active prefix:{' '}
-                      <code>{org?.api_key_prefix || 'Not generated'}</code>
+                      <code className="font-mono text-fg">{org?.api_key_prefix || 'Not generated'}</code>
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      if (!window.confirm('Rotate workspace API key? Any existing key will immediately stop working.')) return;
-                      try {
-                        const res = await api.rotateApiKey();
-                        setNewApiKey(res.api_key);
-                        await refreshMe();
-                        toast('API key rotated — copy it now, it is shown only once!', 'success');
-                      } catch (err) {
-                        toast(err instanceof Error ? err.message : 'Key rotation failed', 'error');
-                      }
-                    }}
-                    className="btn-primary text-xs"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" /> Rotate API Key
-                  </button>
+                  {!confirmRotateKey ? (
+                    <button
+                      type="button"
+                      disabled={rotatingKey}
+                      onClick={() => {
+                        if (org?.api_key_prefix) {
+                          setConfirmRotateKey(true);
+                          setApiKeyError(null);
+                        } else {
+                          void handleRotateApiKey();
+                        }
+                      }}
+                      className="btn-primary text-xs"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${rotatingKey ? 'animate-spin' : ''}`} />
+                      {rotatingKey
+                        ? 'Generating...'
+                        : org?.api_key_prefix
+                          ? 'Rotate API Key'
+                          : 'Generate API Key'}
+                    </button>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-medium text-amber-400">
+                        Existing key will stop working immediately.
+                      </span>
+                      <button
+                        type="button"
+                        disabled={rotatingKey}
+                        onClick={() => void handleRotateApiKey()}
+                        className="btn-primary text-xs"
+                      >
+                        <RefreshCw className={`h-3.5 w-3.5 ${rotatingKey ? 'animate-spin' : ''}`} />
+                        {rotatingKey ? 'Rotating...' : 'Confirm Rotate'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={rotatingKey}
+                        onClick={() => setConfirmRotateKey(false)}
+                        className="btn-secondary text-xs"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
                 </div>
 
+                {apiKeyError && (
+                  <div className="mt-3 rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-400">
+                    {apiKeyError}
+                  </div>
+                )}
+
                 {newApiKey && (
-                  <div className="mt-4 flex items-center justify-between gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs">
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3.5 text-xs">
                     <div className="min-w-0 flex-1">
                       <p className="font-bold text-emerald-400">New API Key (shown once — save securely!)</p>
-                      <code className="block truncate font-mono text-fg">{newApiKey}</code>
+                      <code className="mt-1 block break-all select-all font-mono text-fg">{newApiKey}</code>
                     </div>
                     <button
                       type="button"
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(newApiKey);
-                        toast('API key copied!', 'success');
-                      }}
+                      onClick={() => void copyApiKey(newApiKey)}
                       className="btn-secondary shrink-0 text-xs"
                     >
                       <Copy className="h-3.5 w-3.5" /> Copy
