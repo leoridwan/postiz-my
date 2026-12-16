@@ -1,6 +1,9 @@
 //! Authentication endpoints (`/api/v1/auth/*`).
 
-use crate::api::{build_session_cookie, clear_session_cookie, record_audit};
+use crate::api::{
+    authenticate_session, build_session_cookie, clear_session_cookie, enforce_rate_limit,
+    record_audit,
+};
 use crate::crypto::{
     hash_password, sha256_hex, sign_token, verify_password, verify_token, DOMAIN_PASSWORD_RESET,
     DOMAIN_SESSION,
@@ -24,7 +27,7 @@ pub async fn handle(
         ("GET", "/api/v1/auth/status") => status(services).await,
         ("POST", "/api/v1/auth/register") => register(services, req).await,
         ("POST", "/api/v1/auth/login") => login(services, req).await,
-        ("POST", "/api/v1/auth/logout") => logout(services).await,
+        ("POST", "/api/v1/auth/logout") => logout(services, req).await,
         ("POST", "/api/v1/auth/forgot") => forgot(services, req).await,
         ("POST", "/api/v1/auth/reset") => reset(services, req).await,
         _ => Err(AppError::NotFound("Auth route not found".into())),
@@ -56,6 +59,7 @@ struct RegisterReq {
     name: Option<String>,
     org_name: Option<String>,
     timezone_name: Option<String>,
+    invite_token: Option<String>,
 }
 
 fn slugify(input: &str) -> String {
@@ -76,6 +80,7 @@ fn slugify(input: &str) -> String {
 }
 
 async fn register(services: &AppServices, req: &ApiRequest) -> Result<ApiResponse, AppError> {
+    enforce_rate_limit(services, req, "auth_register", None, 10, 900).await?;
     let body: RegisterReq = req.json()?;
     let email = body.email.trim().to_ascii_lowercase();
     if !email.contains('@') || email.len() < 5 || email.len() > 254 {
@@ -102,8 +107,38 @@ async fn register(services: &AppServices, req: &ApiRequest) -> Result<ApiRespons
         .and_then(|r| r.get_i64("cnt"))
         .unwrap_or(0);
 
-    let is_first_user = user_count == 0;
-    if !is_first_user && !services.config.registration_enabled {
+    let mut is_first_user = user_count == 0;
+    let has_valid_invite = if let Some(raw_inv) = body
+        .invite_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let inv_hash = sha256_hex(raw_inv.as_bytes());
+        let inv_row = services
+            .db
+            .query_one(
+                "SELECT id, email, expires_at FROM org_invitations \
+                 WHERE token_hash = ? AND accepted_at IS NULL",
+                &[DbValue::from(inv_hash)],
+            )
+            .await?;
+        if let Some(ir) = inv_row {
+            let inv_email = ir.get_str("email").unwrap_or_default();
+            let not_expired = ir
+                .get_str("expires_at")
+                .and_then(|e| parse_rfc3339_utc(&e).ok())
+                .map(|dt| services.now_unix() <= dt.timestamp())
+                .unwrap_or(false);
+            inv_email.eq_ignore_ascii_case(&email) && not_expired
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+
+    if !is_first_user && !services.config.registration_enabled && !has_valid_invite {
         return Err(AppError::Forbidden(
             "New registrations are disabled on this instance".into(),
         ));
@@ -157,6 +192,27 @@ async fn register(services: &AppServices, req: &ApiRequest) -> Result<ApiRespons
         )
         .await?;
 
+    // S-8: Atomic tie-breaker preventing two concurrent first-user registrations from both winning is_super_admin
+    if is_first_user {
+        let demoted = services
+            .db
+            .execute(
+                "UPDATE users SET is_super_admin = 0 \
+                 WHERE id = ? AND EXISTS ( \
+                   SELECT 1 FROM users u2 \
+                   WHERE u2.is_super_admin = 1 AND u2.id < ? AND u2.deleted_at IS NULL \
+                 )",
+                &[
+                    DbValue::from(user_id.clone()),
+                    DbValue::from(user_id.clone()),
+                ],
+            )
+            .await?;
+        if demoted > 0 {
+            is_first_user = false;
+        }
+    }
+
     services
         .db
         .execute(
@@ -185,12 +241,16 @@ async fn register(services: &AppServices, req: &ApiRequest) -> Result<ApiRespons
         )
         .await?;
 
+    let now_unix = services.now_unix();
+    let now_ms = parse_rfc3339_utc(&services.now_rfc3339())
+        .map(|dt| dt.timestamp_millis())
+        .unwrap_or(now_unix * 1000);
     let token = sign_token(
         &services.config.master_key,
         DOMAIN_SESSION,
-        &json!({ "sub": user_id, "email": email }),
+        &json!({ "sub": user_id, "email": email, "iat_ms": now_ms }),
         SESSION_TTL_SECS,
-        services.now_unix(),
+        now_unix,
     )?;
 
     let user_row = services
@@ -240,18 +300,27 @@ struct LoginReq {
     password: String,
 }
 
+// Pre-computed dummy PBKDF2 hash used on unknown-email login to prevent timing enumeration (S-7).
+const DUMMY_PBKDF2_HASH: &str =
+    "pbkdf2_sha256$10000$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
 async fn login(services: &AppServices, req: &ApiRequest) -> Result<ApiResponse, AppError> {
     let body: LoginReq = req.json()?;
     let email = body.email.trim().to_ascii_lowercase();
+    enforce_rate_limit(services, req, "auth_login", Some(&email), 15, 300).await?;
 
-    let user_row = services
+    let user_row_opt = services
         .db
         .query_one(
             "SELECT * FROM users WHERE email = ? AND deleted_at IS NULL",
             &[DbValue::from(email)],
         )
-        .await?
-        .ok_or_else(|| AppError::Unauthorized("Invalid email or password".into()))?;
+        .await?;
+
+    let Some(user_row) = user_row_opt else {
+        let _ = verify_password(&body.password, DUMMY_PBKDF2_HASH);
+        return Err(AppError::Unauthorized("Invalid email or password".into()));
+    };
 
     let stored_hash = user_row
         .get_str("password_hash")
@@ -283,12 +352,16 @@ async fn login(services: &AppServices, req: &ApiRequest) -> Result<ApiResponse, 
         .cloned()
         .ok_or_else(|| AppError::Forbidden("No active workspace for this account".into()))?;
 
+    let now_unix = services.now_unix();
+    let now_ms = parse_rfc3339_utc(&services.now_rfc3339())
+        .map(|dt| dt.timestamp_millis())
+        .unwrap_or(now_unix * 1000);
     let token = sign_token(
         &services.config.master_key,
         DOMAIN_SESSION,
-        &json!({ "sub": user_id, "email": user_email }),
+        &json!({ "sub": user_id, "email": user_email, "iat_ms": now_ms }),
         SESSION_TTL_SECS,
-        services.now_unix(),
+        now_unix,
     )?;
 
     record_audit(
@@ -312,7 +385,22 @@ async fn login(services: &AppServices, req: &ApiRequest) -> Result<ApiResponse, 
     .with_header("set-cookie", cookie))
 }
 
-async fn logout(services: &AppServices) -> Result<ApiResponse, AppError> {
+async fn logout(services: &AppServices, req: &ApiRequest) -> Result<ApiResponse, AppError> {
+    // S-8: Server-side session revocation on logout if a valid session was presented
+    if let Ok(ctx) = authenticate_session(services, req).await {
+        let now = services.now_rfc3339();
+        let _ = services
+            .db
+            .execute(
+                "UPDATE users SET sessions_valid_after = ?, updated_at = ? WHERE id = ?",
+                &[
+                    DbValue::from(now.clone()),
+                    DbValue::from(now),
+                    DbValue::from(ctx.user_id),
+                ],
+            )
+            .await;
+    }
     let cookie = clear_session_cookie(services);
     Ok(ApiResponse::ok(&json!({ "ok": true })).with_header("set-cookie", cookie))
 }
@@ -325,6 +413,7 @@ struct ForgotReq {
 async fn forgot(services: &AppServices, req: &ApiRequest) -> Result<ApiResponse, AppError> {
     let body: ForgotReq = req.json()?;
     let email = body.email.trim().to_ascii_lowercase();
+    enforce_rate_limit(services, req, "auth_forgot", Some(&email), 5, 900).await?;
 
     let user_opt = services
         .db
@@ -378,6 +467,7 @@ struct ResetReq {
 }
 
 async fn reset(services: &AppServices, req: &ApiRequest) -> Result<ApiResponse, AppError> {
+    enforce_rate_limit(services, req, "auth_reset", None, 10, 900).await?;
     let body: ResetReq = req.json()?;
     if body.new_password.len() < 8 {
         return Err(AppError::BadRequest(

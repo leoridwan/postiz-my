@@ -96,4 +96,7 @@ MEDIA_PUBLIC_URL = "https://mcp.amarshop.win/media/files"
 SOURCE_REPO_URL = "https://github.com/leoridwan/postiz-my"
 ENVIRONMENT = "production"
 LOG_LEVEL = "info"
-REGISTRATION_ENABLED = "true"
+# First user can ALWAYS register as OWNER + SuperAdmin when DB has 0 users.
+# Keeping open registration disabled prevents random internet signups after bootstrap;
+# invited team members can still join using their Admin invite links.
+REGISTRATION_ENABLED = "false"

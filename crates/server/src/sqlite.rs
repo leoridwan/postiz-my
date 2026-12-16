@@ -9,7 +9,20 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-const MIGRATION_0001: &str = include_str!("../../../migrations/0001_initial.sql");
+const MIGRATIONS: &[(&str, &str)] = &[
+    (
+        "0001_initial.sql",
+        include_str!("../../../migrations/0001_initial.sql"),
+    ),
+    (
+        "0002_media_blobs.sql",
+        include_str!("../../../migrations/0002_media_blobs.sql"),
+    ),
+    (
+        "0003_security_hardening.sql",
+        include_str!("../../../migrations/0003_security_hardening.sql"),
+    ),
+];
 
 pub struct SqliteDatabase {
     conn: Arc<Mutex<Connection>>,
@@ -76,25 +89,23 @@ impl SqliteDatabase {
         )
         .map_err(|e| AppError::Database(format!("Failed to ensure _migrations table: {e}")))?;
 
-        let already_applied: bool = conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM _migrations WHERE name = ?1)",
-                ["0001_initial.sql"],
-                |row| row.get::<_, i64>(0),
-            )
-            .map(|v| v != 0)
-            .map_err(|e| AppError::Database(e.to_string()))?;
+        for (name, sql) in MIGRATIONS {
+            let already_applied: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM _migrations WHERE name = ?1)",
+                    [*name],
+                    |row| row.get::<_, i64>(0),
+                )
+                .map(|v| v != 0)
+                .map_err(|e| AppError::Database(e.to_string()))?;
 
-        if !already_applied {
-            conn.execute_batch(MIGRATION_0001).map_err(|e| {
-                AppError::Database(format!("Migration 0001_initial.sql failed: {e}"))
-            })?;
-            conn.execute(
-                "INSERT INTO _migrations (name) VALUES (?1)",
-                ["0001_initial.sql"],
-            )
-            .map_err(|e| AppError::Database(e.to_string()))?;
-            tracing::info!("Applied SQLite migration 0001_initial.sql");
+            if !already_applied {
+                conn.execute_batch(sql)
+                    .map_err(|e| AppError::Database(format!("Migration {name} failed: {e}")))?;
+                conn.execute("INSERT INTO _migrations (name) VALUES (?1)", [*name])
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                tracing::info!("Applied SQLite migration {name}");
+            }
         }
 
         Ok(())

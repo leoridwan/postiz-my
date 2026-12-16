@@ -713,8 +713,14 @@ fn is_backend_route(path: &str) -> bool {
 fn api_response_to_worker(resp: ApiResponse) -> Result<Response> {
     let mut out = Response::from_bytes(resp.body)?.with_status(resp.status);
     let headers = out.headers_mut();
+    // S-2: `Response::from_bytes` pre-populates `content-type: application/octet-stream`.
+    // Use `set` for single-valued headers and `append` ONLY for `set-cookie`.
     for (k, v) in resp.headers {
-        let _ = headers.append(&k, &v);
+        if k.eq_ignore_ascii_case("set-cookie") {
+            let _ = headers.append(&k, &v);
+        } else {
+            let _ = headers.set(&k, &v);
+        }
     }
     Ok(out)
 }
@@ -773,7 +779,37 @@ async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response> {
         headers.insert(k.to_ascii_lowercase(), v);
     }
 
+    // S-3: Guard Cloudflare Worker 128 MB isolate memory against unbounded request bodies
+    let max_body_bytes: usize = if path == "/api/v1/media/upload" {
+        25 * 1024 * 1024 // 25 MiB cap for edge media uploads
+    } else {
+        2 * 1024 * 1024 // 2 MiB cap for JSON / CSV API requests
+    };
+    if let Some(cl) = headers
+        .get("content-length")
+        .and_then(|v| v.trim().parse::<usize>().ok())
+    {
+        if cl > max_body_bytes {
+            return api_response_to_worker(ApiResponse::json(
+                413,
+                &serde_json::json!({
+                    "error": "PAYLOAD_TOO_LARGE",
+                    "message": format!("Request body exceeds maximum allowed size ({max_body_bytes} bytes)")
+                }),
+            ));
+        }
+    }
+
     let body = req.bytes().await.unwrap_or_default();
+    if body.len() > max_body_bytes {
+        return api_response_to_worker(ApiResponse::json(
+            413,
+            &serde_json::json!({
+                "error": "PAYLOAD_TOO_LARGE",
+                "message": format!("Request body exceeds maximum allowed size ({max_body_bytes} bytes)")
+            }),
+        ));
+    }
 
     let api_req = ApiRequest {
         method,

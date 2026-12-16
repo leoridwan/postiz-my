@@ -166,6 +166,36 @@ pub fn validate_media_type(
     }
 }
 
+/// S-5: Verify binary file magic bytes match the claimed MIME type so attackers cannot upload
+/// HTML/JS/SVG polyglots spoofed as `image/png` or `video/mp4`.
+pub fn verify_magic_bytes(canonical_mime: &str, bytes: &[u8]) -> Result<(), AppError> {
+    let matches = match canonical_mime {
+        "image/jpeg" => {
+            bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF
+        }
+        "image/png" => bytes.len() >= 8 && &bytes[0..8] == b"\x89PNG\r\n\x1A\n",
+        "image/gif" => bytes.len() >= 6 && (&bytes[0..6] == b"GIF87a" || &bytes[0..6] == b"GIF89a"),
+        "image/webp" => bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP",
+        "image/avif" => bytes.len() >= 12 && &bytes[4..8] == b"ftyp",
+        "video/mp4" | "video/quicktime" => {
+            bytes.len() >= 12
+                && (&bytes[4..8] == b"ftyp"
+                    || &bytes[4..8] == b"moov"
+                    || &bytes[4..8] == b"mdat"
+                    || &bytes[4..8] == b"wide")
+        }
+        "video/webm" => bytes.len() >= 4 && bytes[0..4] == [0x1A, 0x45, 0xDF, 0xA3],
+        "application/pdf" => bytes.len() >= 5 && &bytes[0..5] == b"%PDF-",
+        _ => false,
+    };
+    if !matches {
+        return Err(AppError::BadRequest(format!(
+            "File contents do not match declared media type '{canonical_mime}'"
+        )));
+    }
+    Ok(())
+}
+
 async fn verify_folder_in_org(
     services: &AppServices,
     org_id: &str,
@@ -532,6 +562,7 @@ async fn persist_media_bytes(
     }
 
     let (canonical_mime, ext) = validate_media_type(original_name, mime_type)?;
+    verify_magic_bytes(canonical_mime, &bytes)?;
     verify_folder_in_org(services, &ctx.org_id, &folder_id).await?;
 
     let id = services.new_id();
@@ -904,5 +935,23 @@ mod tests {
             validate_media_type("photo.webp", "application/octet-stream").unwrap(),
             ("image/webp", "webp")
         );
+    }
+
+    #[test]
+    fn s5_magic_bytes_blocks_spoofed_html_and_allows_valid_headers() {
+        // HTML/SVG payload spoofed as PNG or JPEG must be rejected
+        assert!(
+            verify_magic_bytes("image/png", b"<html><script>alert(1)</script></html>").is_err()
+        );
+        assert!(verify_magic_bytes("image/jpeg", b"<svg onload=alert(1)/>").is_err());
+        assert!(verify_magic_bytes("application/pdf", b"not a pdf").is_err());
+
+        // Real magic headers must pass
+        assert!(verify_magic_bytes("image/png", b"\x89PNG\r\n\x1A\n\x00\x00\x00\x0DIHDR").is_ok());
+        assert!(verify_magic_bytes("image/jpeg", b"\xFF\xD8\xFF\xE0\x00\x10JFIF").is_ok());
+        assert!(verify_magic_bytes("image/gif", b"GIF89a\x01\x00").is_ok());
+        assert!(verify_magic_bytes("image/webp", b"RIFF\x12\x00\x00\x00WEBP").is_ok());
+        assert!(verify_magic_bytes("video/mp4", b"\x00\x00\x00\x18ftypmp42\x00\x00").is_ok());
+        assert!(verify_magic_bytes("application/pdf", b"%PDF-1.7\n").is_ok());
     }
 }

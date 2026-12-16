@@ -493,6 +493,30 @@ async fn invite_member(
         return Err(AppError::BadRequest("Invalid email address".into()));
     }
 
+    // S-4: Validate and persist client-scoped ACLs (`customer_ids`) on org invitations
+    let customer_ids_json: Option<String> = match body.customer_ids {
+        Some(ref cids) if !cids.is_empty() => {
+            let mut valid = Vec::with_capacity(cids.len());
+            for cid in cids {
+                let exists = services
+                    .db
+                    .query_one(
+                        "SELECT id FROM customers WHERE id = ? AND organization_id = ? AND deleted_at IS NULL",
+                        &[DbValue::from(cid.clone()), DbValue::from(ctx.org_id.clone())],
+                    )
+                    .await?;
+                if exists.is_none() {
+                    return Err(AppError::NotFound(format!(
+                        "Customer '{cid}' not found in workspace"
+                    )));
+                }
+                valid.push(cid.clone());
+            }
+            Some(serde_json::to_string(&valid).unwrap_or_else(|_| "[]".into()))
+        }
+        _ => None,
+    };
+
     let invite_token = generate_opaque_token(32)?;
     let token_hash = sha256_hex(invite_token.as_bytes());
     let id = services.new_id();
@@ -502,13 +526,14 @@ async fn invite_member(
     services
         .db
         .execute(
-            "INSERT INTO org_invitations (id, organization_id, email, role, token_hash, invited_by, expires_at, created_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO org_invitations (id, organization_id, email, role, customer_ids_json, token_hash, invited_by, expires_at, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             &[
                 DbValue::from(id.clone()),
                 DbValue::from(ctx.org_id.clone()),
                 DbValue::from(email.clone()),
                 DbValue::from(target_role.as_str()),
+                DbValue::from(customer_ids_json),
                 DbValue::from(token_hash),
                 DbValue::from(ctx.user_id.clone()),
                 DbValue::from(expires_at.clone()),
@@ -581,6 +606,7 @@ async fn accept_invitation(
     let org_id = inv.req_str("organization_id")?;
     let role = inv.req_str("role")?;
     let inv_id = inv.req_str("id")?;
+    let customer_ids_json = inv.get_str("customer_ids_json");
 
     // H-4: Atomically claim the invitation before creating membership (prevents TOCTOU race)
     let claimed = services
@@ -600,14 +626,15 @@ async fn accept_invitation(
     services
         .db
         .execute(
-            "INSERT INTO user_organizations (id, user_id, organization_id, role, disabled, created_at) \
-             VALUES (?, ?, ?, ?, 0, ?) \
-             ON CONFLICT(user_id, organization_id) DO UPDATE SET role = excluded.role, disabled = 0",
+            "INSERT INTO user_organizations (id, user_id, organization_id, role, customer_ids_json, disabled, created_at) \
+             VALUES (?, ?, ?, ?, ?, 0, ?) \
+             ON CONFLICT(user_id, organization_id) DO UPDATE SET role = excluded.role, customer_ids_json = excluded.customer_ids_json, disabled = 0",
             &[
                 DbValue::from(membership_id),
                 DbValue::from(ctx.user_id.clone()),
                 DbValue::from(org_id.clone()),
                 DbValue::from(role.clone()),
+                DbValue::from(customer_ids_json),
                 DbValue::from(now),
             ],
         )

@@ -280,6 +280,19 @@ async fn upsert_provider_config(
     }
 
     let body: UpsertProviderConfigReq = req.json()?;
+    // S-10: SSRF-validate custom base_url / instance_url saved in provider_configs (e.g., AI provider)
+    if let Some(ref extra) = body.extra_config {
+        for url_key in ["base_url", "instance_url"] {
+            if let Some(u) = extra
+                .get(url_key)
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                validate_outbound_url(u, !services.config.is_production())?;
+            }
+        }
+    }
     let now = services.now_rfc3339();
     let id = services.new_id();
 
@@ -1331,6 +1344,39 @@ async fn update_integration(
         .unwrap_or_else(|| existing.get_bool("disabled"));
     let now = services.now_rfc3339();
 
+    // S-6: Strip server-reserved keys from user-supplied `additional_settings` and preserve
+    // server-managed flags (`sandbox_demo`, `_pending_targets_enc`, `notice`).
+    let merged_additional_settings = body.additional_settings.map(|user_val| {
+        let existing_val: Value = existing
+            .get_str("additional_settings_json")
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_else(|| json!({}));
+        let mut out = match user_val {
+            Value::Object(mut map) => {
+                for reserved in [
+                    "sandbox_demo",
+                    "_pending_targets_enc",
+                    "webhook_url",
+                    "access_token",
+                    "refresh_token",
+                    "notice",
+                ] {
+                    map.remove(reserved);
+                }
+                map
+            }
+            _ => serde_json::Map::new(),
+        };
+        if let Value::Object(ex_map) = existing_val {
+            for keep in ["sandbox_demo", "_pending_targets_enc", "notice"] {
+                if let Some(v) = ex_map.get(keep) {
+                    out.insert(keep.to_string(), v.clone());
+                }
+            }
+        }
+        Value::Object(out).to_string()
+    });
+
     services
         .db
         .execute(
@@ -1347,7 +1393,7 @@ async fn update_integration(
                 DbValue::from(customer_id),
                 DbValue::from(disabled),
                 DbValue::from(body.posting_times.map(|v| v.to_string())),
-                DbValue::from(body.additional_settings.map(|v| v.to_string())),
+                DbValue::from(merged_additional_settings),
                 DbValue::from(now),
                 DbValue::from(id),
                 DbValue::from(ctx.org_id.clone()),

@@ -2,7 +2,7 @@
 //! Comments, and External Client Review Links (`/api/v1/posts*`, `/api/v1/review-links*`,
 //! `/api/v1/public/review/:token*`).
 
-use crate::api::{record_audit, AuthContext};
+use crate::api::{enforce_rate_limit, record_audit, AuthContext};
 use crate::crypto::{generate_opaque_token, generate_short_code, sha256_hex};
 use crate::domain::{
     append_utm_params, export_posts_csv, find_next_slot, format_rfc3339_utc, parse_bulk_csv,
@@ -620,6 +620,21 @@ pub async fn create_posts(
             final_content = append_utm_params(&final_content, utm);
         }
 
+        // S-10: Verify all referenced media_ids belong to ctx.org_id
+        for mid in &item.media_ids {
+            let exists = services
+                .db
+                .query_one(
+                    "SELECT id FROM media WHERE id = ? AND organization_id = ? AND deleted_at IS NULL",
+                    &[DbValue::from(mid.clone()), DbValue::from(ctx.org_id.clone())],
+                )
+                .await?;
+            if exists.is_none() {
+                return Err(AppError::NotFound(format!(
+                    "Media asset '{mid}' not found in workspace"
+                )));
+            }
+        }
         let media_json = serde_json::to_string(&item.media_ids).unwrap_or_else(|_| "[]".into());
         let settings_json = if item.settings.is_null() {
             "{}".to_string()
@@ -907,6 +922,24 @@ async fn update_post(
             return Err(AppError::Forbidden(
                 "Insufficient role to move post directly into QUEUE".into(),
             ));
+        }
+    }
+
+    // S-10: Verify all referenced media_ids in update_post belong to ctx.org_id
+    if let Some(ref mids) = body.media_ids {
+        for mid in mids {
+            let exists = services
+                .db
+                .query_one(
+                    "SELECT id FROM media WHERE id = ? AND organization_id = ? AND deleted_at IS NULL",
+                    &[DbValue::from(mid.clone()), DbValue::from(ctx.org_id.clone())],
+                )
+                .await?;
+            if exists.is_none() {
+                return Err(AppError::NotFound(format!(
+                    "Media asset '{mid}' not found in workspace"
+                )));
+            }
         }
     }
 
@@ -2271,6 +2304,7 @@ pub async fn public_review_comment(
     token: &str,
     req: &ApiRequest,
 ) -> Result<ApiResponse, AppError> {
+    enforce_rate_limit(services, req, "public_review_comment", None, 30, 300).await?;
     let link = load_valid_review_link(services, token).await?;
     if !link.get_bool("allow_comments") {
         return Err(AppError::Forbidden(
@@ -2357,6 +2391,7 @@ pub async fn public_review_decision(
     token: &str,
     req: &ApiRequest,
 ) -> Result<ApiResponse, AppError> {
+    enforce_rate_limit(services, req, "public_review_decision", None, 20, 300).await?;
     let link = load_valid_review_link(services, token).await?;
     if !link.get_bool("allow_approval") {
         return Err(AppError::Forbidden(

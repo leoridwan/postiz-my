@@ -69,22 +69,123 @@ pub fn clear_session_cookie(services: &AppServices) -> String {
     format!("{SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0{secure}")
 }
 
+/// Extract best-effort client IP for sliding-window rate limiting (Cloudflare `CF-Connecting-IP`
+/// -> `X-Forwarded-For` -> `"unknown"`).
+pub fn client_ip_key(req: &ApiRequest) -> String {
+    req.header("cf-connecting-ip")
+        .or_else(|| {
+            req.header("x-forwarded-for")
+                .and_then(|v| v.split(',').next())
+        })
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "unknown".into())
+}
+
+/// S-7: DB-backed sliding-window rate limiter compatible with both stateless Cloudflare Workers
+/// (D1) and native SQLite. Gracefully returns `Ok(())` if `rate_limits` table is unavailable.
+pub async fn enforce_rate_limit(
+    services: &AppServices,
+    req: &ApiRequest,
+    scope: &str,
+    discriminator: Option<&str>,
+    max_hits: i64,
+    window_secs: i64,
+) -> Result<(), AppError> {
+    let ip = client_ip_key(req);
+    let raw_key = match discriminator {
+        Some(d) if !d.is_empty() => format!("{scope}:{ip}:{}", d.to_ascii_lowercase()),
+        _ => format!("{scope}:{ip}"),
+    };
+    let bucket_key = sha256_hex(raw_key.as_bytes());
+    let now = services.now_unix();
+    let expires_at = now + window_secs;
+
+    let res = services
+        .db
+        .query_one(
+            "INSERT INTO rate_limits (bucket_key, window_start, hit_count, expires_at) \
+             VALUES (?, ?, 1, ?) \
+             ON CONFLICT(bucket_key) DO UPDATE SET \
+               window_start = CASE WHEN rate_limits.expires_at <= ? THEN excluded.window_start ELSE rate_limits.window_start END, \
+               hit_count = CASE WHEN rate_limits.expires_at <= ? THEN 1 ELSE rate_limits.hit_count + 1 END, \
+               expires_at = CASE WHEN rate_limits.expires_at <= ? THEN excluded.expires_at ELSE rate_limits.expires_at END \
+             RETURNING hit_count",
+            &[
+                DbValue::from(bucket_key),
+                DbValue::from(now),
+                DbValue::from(expires_at),
+                DbValue::from(now),
+                DbValue::from(now),
+                DbValue::from(now),
+            ],
+        )
+        .await;
+
+    if let Ok(Some(row)) = res {
+        let hits = row.get_i64("hit_count").unwrap_or(1);
+        if hits > max_hits {
+            return Err(AppError::RateLimited(format!(
+                "Too many requests; please try again in {window_secs} seconds"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn origins_match(app_url: &str, origin: &str) -> bool {
+    let (Ok(a), Ok(b)) = (url::Url::parse(app_url), url::Url::parse(origin)) else {
+        return false;
+    };
+    a.scheme().eq_ignore_ascii_case(b.scheme())
+        && a.host_str()
+            .zip(b.host_str())
+            .map(|(ah, bh)| ah.eq_ignore_ascii_case(bh))
+            .unwrap_or(false)
+        && a.port_or_known_default() == b.port_or_known_default()
+}
+
 /// Authenticate a session request via `Authorization: Bearer <jwt>` or `postiz_session` cookie.
-/// Enforces domain separation (`DOMAIN_SESSION`), `sessions_valid_after`, and active org membership.
+/// Enforces domain separation (`DOMAIN_SESSION`), `sessions_valid_after` (ms precision),
+/// cross-site Origin CSRF check on cookie mutations, and active org membership.
 pub async fn authenticate_session(
     services: &AppServices,
     req: &ApiRequest,
 ) -> Result<AuthContext, AppError> {
-    let token = req
+    let bearer_token = req
         .header("authorization")
         .and_then(|v| {
             v.strip_prefix("Bearer ")
                 .or_else(|| v.strip_prefix("bearer "))
         })
         .map(|s| s.trim().to_string())
-        .or_else(|| req.cookie(SESSION_COOKIE_NAME))
-        .filter(|t| !t.is_empty())
-        .ok_or_else(|| AppError::Unauthorized("Authentication required".into()))?;
+        .filter(|t| !t.is_empty());
+
+    let (token, used_cookie) = match bearer_token {
+        Some(t) => (t, false),
+        None => {
+            let ct = req
+                .cookie(SESSION_COOKIE_NAME)
+                .filter(|t| !t.is_empty())
+                .ok_or_else(|| AppError::Unauthorized("Authentication required".into()))?;
+            (ct, true)
+        }
+    };
+
+    // S-9: Cross-site CSRF defense-in-depth for cookie-authenticated mutating requests
+    let is_mutation = matches!(
+        req.method.to_ascii_uppercase().as_str(),
+        "POST" | "PUT" | "PATCH" | "DELETE"
+    );
+    if used_cookie && is_mutation {
+        if let Some(origin) = req.header("origin").filter(|o| !o.trim().is_empty()) {
+            if !origins_match(&services.config.app_url, origin.trim()) {
+                return Err(AppError::Forbidden(
+                    "Cross-origin cookie mutation blocked by CSRF policy".into(),
+                ));
+            }
+        }
+    }
 
     let claims = verify_token(
         &services.config.master_key,
@@ -99,6 +200,10 @@ pub async fn authenticate_session(
         .ok_or_else(|| AppError::Unauthorized("Session token missing subject".into()))?
         .to_string();
     let iat = claims.get("iat").and_then(|v| v.as_i64()).unwrap_or(0);
+    let iat_ms = claims
+        .get("iat_ms")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(iat * 1000);
 
     let user = services
         .db
@@ -112,7 +217,7 @@ pub async fn authenticate_session(
 
     if let Some(valid_after) = user.get_str("sessions_valid_after") {
         if let Ok(dt) = parse_rfc3339_utc(&valid_after) {
-            if iat < dt.timestamp() {
+            if iat_ms < dt.timestamp_millis() {
                 return Err(AppError::Unauthorized(
                     "Session has been revoked; please sign in again".into(),
                 ));
@@ -416,4 +521,38 @@ async fn route_request(services: &AppServices, req: &ApiRequest) -> Result<ApiRe
     Err(AppError::NotFound(format!(
         "Route {method} {path} not found"
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::origins_match;
+
+    #[test]
+    fn s9_origins_match_blocks_cross_origin_csrf() {
+        assert!(origins_match(
+            "https://mcp.amarshop.win",
+            "https://mcp.amarshop.win"
+        ));
+        assert!(origins_match(
+            "https://mcp.amarshop.win/",
+            "https://MCP.AMARSHOP.WIN"
+        ));
+        assert!(origins_match(
+            "http://localhost:8080",
+            "http://localhost:8080"
+        ));
+        assert!(!origins_match(
+            "https://mcp.amarshop.win",
+            "https://evil.example"
+        ));
+        assert!(!origins_match(
+            "https://mcp.amarshop.win",
+            "http://mcp.amarshop.win"
+        ));
+        assert!(!origins_match(
+            "https://mcp.amarshop.win",
+            "https://mcp.amarshop.win.evil.com"
+        ));
+        assert!(!origins_match("https://mcp.amarshop.win", "null"));
+    }
 }
