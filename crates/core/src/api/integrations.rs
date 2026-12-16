@@ -357,11 +357,11 @@ async fn test_provider_config(
     }
 
     if provider_id == "ai" {
-        return match crate::ai::resolve_ai_config(services, &ctx.org_id).await {
-            Ok(cfg) => Ok(ApiResponse::ok(&json!({
+        return match crate::ai::test_ai_connection(services, &ctx.org_id).await {
+            Ok((provider_label, actual_model, endpoint)) => Ok(ApiResponse::ok(&json!({
                 "ok": true,
-                "message": format!("AI configured ({} / {})", cfg.provider_label, cfg.model),
-                "details": { "base_url": cfg.base_url, "model": cfg.model },
+                "message": format!("AI connection verified ({provider_label} / {actual_model})"),
+                "details": { "endpoint": endpoint, "model": actual_model },
             }))),
             Err(e) => Ok(ApiResponse::ok(&json!({
                 "ok": false,

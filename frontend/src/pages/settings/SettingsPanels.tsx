@@ -47,6 +47,19 @@ export function ProviderSetupPanel() {
   const [aiModel, setAiModel] = useState('gpt-4o-mini');
   const [aiApiKey, setAiApiKey] = useState('');
   const [aiSaving, setAiSaving] = useState(false);
+  const [aiTesting, setAiTesting] = useState(false);
+
+  const testAiConfig = async () => {
+    setAiTesting(true);
+    try {
+      const res = await api.testProviderConfig('ai');
+      toast(res.message || (res.ok ? 'AI connection verified!' : 'AI test failed'), res.ok ? 'success' : 'error');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'AI connection test failed', 'error');
+    } finally {
+      setAiTesting(false);
+    }
+  };
 
   const load = async () => {
     setLoading(true);
@@ -184,7 +197,36 @@ export function ProviderSetupPanel() {
             />
           </div>
         </div>
-        <div className="flex justify-end">
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <span className="font-semibold text-muted">Quick presets:</span>
+          {[
+            { label: 'OpenRouter (Free Auto)', url: 'https://openrouter.ai/api/v1', model: 'openrouter/free' },
+            { label: 'OpenAI', url: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+            { label: 'Gemini', url: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash' },
+            { label: 'Groq', url: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
+          ].map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              onClick={() => {
+                setAiBaseUrl(preset.url);
+                setAiModel(preset.model);
+              }}
+              className="rounded-lg border border-subtle bg-panel px-2 py-1 font-medium text-fg transition hover:border-ai"
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-wrap justify-end gap-2">
+          <button
+            type="button"
+            disabled={aiTesting || !configs['ai']?.has_secret}
+            onClick={testAiConfig}
+            className="btn-secondary text-xs"
+          >
+            {aiTesting ? 'Testing...' : 'Test AI Connection'}
+          </button>
           <button type="submit" disabled={aiSaving} className="btn-ai text-xs">
             {aiSaving ? 'Saving...' : 'Save AI Provider'}
           </button>

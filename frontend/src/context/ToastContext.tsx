@@ -58,9 +58,11 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             {item.type === 'error' && <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />}
             {item.type === 'warning' && <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />}
             {item.type === 'info' && <Info className="mt-0.5 h-4 w-4 shrink-0 text-brand" />}
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-fg">{item.title}</p>
-              {item.description && <p className="mt-0.5 text-xs text-muted">{item.description}</p>}
+            <div className="min-w-0 flex-1 overflow-hidden">
+              <p className="break-words text-sm font-semibold text-fg [overflow-wrap:anywhere]">{item.title}</p>
+              {item.description && (
+                <p className="mt-0.5 break-words text-xs text-muted [overflow-wrap:anywhere]">{item.description}</p>
+              )}
             </div>
             <button
               type="button"

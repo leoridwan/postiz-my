@@ -163,42 +163,166 @@ fn infer_provider_label(base_url: &str) -> String {
     }
 }
 
+/// Normalize common OpenAI-compatible base URLs so users who paste `https://openrouter.ai`
+/// or `https://openrouter.ai/api` (missing `/v1`) don't hit HTTP 404 on `/chat/completions`.
+pub fn normalize_chat_endpoint(base_url: &str) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.ends_with("/chat/completions") {
+        return trimmed.to_string();
+    }
+    let without_models = trimmed.strip_suffix("/models").unwrap_or(trimmed);
+    let lower = without_models.to_ascii_lowercase();
+
+    if lower == "https://openrouter.ai" || lower == "https://www.openrouter.ai" {
+        return "https://openrouter.ai/api/v1/chat/completions".into();
+    }
+    if lower == "https://openrouter.ai/api" || lower == "https://www.openrouter.ai/api" {
+        return "https://openrouter.ai/api/v1/chat/completions".into();
+    }
+    if lower == "https://api.openai.com" {
+        return "https://api.openai.com/v1/chat/completions".into();
+    }
+    if lower == "https://api.groq.com" || lower == "https://api.groq.com/openai" {
+        return "https://api.groq.com/openai/v1/chat/completions".into();
+    }
+    if lower == "https://generativelanguage.googleapis.com"
+        || lower == "https://generativelanguage.googleapis.com/v1beta"
+    {
+        return "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions".into();
+    }
+    if lower == "https://api.deepseek.com" {
+        return "https://api.deepseek.com/v1/chat/completions".into();
+    }
+    if lower == "https://api.mistral.ai" {
+        return "https://api.mistral.ai/v1/chat/completions".into();
+    }
+
+    format!("{without_models}/chat/completions")
+}
+
+fn extract_provider_error(status: u16, raw_body: &str, model: &str, provider: &str) -> String {
+    let parsed_msg = serde_json::from_str::<Value>(raw_body).ok().and_then(|v| {
+        v.pointer("/error/metadata/raw")
+            .and_then(|s| s.as_str())
+            .or_else(|| v.pointer("/error/message").and_then(|s| s.as_str()))
+            .or_else(|| v.pointer("/message").and_then(|s| s.as_str()))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    });
+
+    let detail = parsed_msg.unwrap_or_else(|| {
+        raw_body
+            .chars()
+            .take(240)
+            .collect::<String>()
+            .trim()
+            .to_string()
+    });
+
+    match status {
+        401 | 403 => format!("AI authentication failed (HTTP {status}): check your API key in Settings -> Providers. ({detail})"),
+        404 => format!(
+            "AI endpoint or model '{model}' not found on {provider} (HTTP 404). Verify the Base URL (e.g. https://openrouter.ai/api/v1) and Model ID (e.g. openrouter/free). ({detail})"
+        ),
+        429 => format!(
+            "AI model '{model}' is rate-limited upstream (HTTP 429). Try switching Model ID to 'openrouter/free' or retry shortly. ({detail})"
+        ),
+        _ => format!("AI provider returned HTTP {status}: {detail}"),
+    }
+}
+
+async fn send_chat_request(
+    services: &AppServices,
+    cfg: &AiConfig,
+    endpoint: &str,
+    model: &str,
+    messages: &[Value],
+    temperature: f32,
+) -> Result<(u16, String, Option<Value>), AppError> {
+    let mut req = HttpRequest::new(HttpMethod::Post, endpoint)
+        .bearer(&cfg.api_key)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json");
+
+    if cfg.provider_label == "openrouter" {
+        req = req
+            .header("HTTP-Referer", &services.config.app_url)
+            .header("X-Title", "postiz-my");
+    }
+
+    req = req.json(json!({
+        "model": model,
+        "messages": messages,
+        "temperature": temperature,
+    }));
+
+    let resp = services.http.send(req).await?;
+    let status = resp.status;
+    let raw_text = resp.text();
+    let parsed = resp.json().ok();
+    Ok((status, raw_text, parsed))
+}
+
 async fn call_chat_completions(
     services: &AppServices,
     cfg: &AiConfig,
     messages: Vec<Value>,
     temperature: f32,
-) -> Result<(String, Option<i64>), AppError> {
-    let endpoint = if cfg.base_url.ends_with("/chat/completions") {
-        cfg.base_url.clone()
-    } else {
-        format!("{}/chat/completions", cfg.base_url)
-    };
+) -> Result<(String, Option<i64>, String), AppError> {
+    let endpoint = normalize_chat_endpoint(&cfg.base_url);
 
     // Allow http://localhost only in non-production (for local Ollama)
     validate_outbound_url(&endpoint, !services.config.is_production())?;
 
-    let req = HttpRequest::new(HttpMethod::Post, endpoint)
-        .bearer(&cfg.api_key)
-        .header("Content-Type", "application/json")
-        .json(json!({
-            "model": cfg.model,
-            "messages": messages,
-            "temperature": temperature,
-        }));
+    let mut used_model = cfg.model.clone();
+    let (mut status, mut raw_text, mut parsed) = send_chat_request(
+        services,
+        cfg,
+        &endpoint,
+        &used_model,
+        &messages,
+        temperature,
+    )
+    .await?;
 
-    let resp = services.http.send(req).await?;
-    if resp.status >= 400 {
-        let snippet: String = resp.text().chars().take(400).collect();
-        return Err(AppError::External(format!(
-            "AI provider returned HTTP {}: {}",
-            resp.status, snippet
+    // OpenRouter `:free` models frequently hit upstream 429/404/502/503; automatically
+    // fall back once to `openrouter/free` (OpenRouter's official free auto-router).
+    if cfg.provider_label == "openrouter"
+        && used_model != "openrouter/free"
+        && (used_model.ends_with(":free") || status == 404)
+        && matches!(status, 404 | 429 | 502 | 503)
+    {
+        let fallback_model = "openrouter/free";
+        if let Ok((fb_status, fb_text, fb_parsed)) = send_chat_request(
+            services,
+            cfg,
+            &endpoint,
+            fallback_model,
+            &messages,
+            temperature,
+        )
+        .await
+        {
+            if fb_status < 400 {
+                status = fb_status;
+                raw_text = fb_text;
+                parsed = fb_parsed;
+                used_model = fallback_model.to_string();
+            }
+        }
+    }
+
+    if status >= 400 {
+        return Err(AppError::External(extract_provider_error(
+            status,
+            &raw_text,
+            &used_model,
+            &cfg.provider_label,
         )));
     }
 
-    let body = resp
-        .json()
-        .map_err(|e| AppError::External(format!("Invalid JSON from AI provider: {e}")))?;
+    let body = parsed
+        .ok_or_else(|| AppError::External("Invalid JSON response from AI provider".into()))?;
 
     let text = body
         .pointer("/choices/0/message/content")
@@ -210,8 +334,30 @@ async fn call_chat_completions(
         .to_string();
 
     let tokens = body.pointer("/usage/total_tokens").and_then(|v| v.as_i64());
+    let actual_model = body
+        .get("model")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .unwrap_or(used_model);
 
-    Ok((text, tokens))
+    Ok((text, tokens, actual_model))
+}
+
+/// Live connectivity test for Settings -> Providers -> Test AI Connection.
+pub async fn test_ai_connection(
+    services: &AppServices,
+    org_id: &str,
+) -> Result<(String, String, String), AppError> {
+    let cfg = resolve_ai_config(services, org_id).await?;
+    let endpoint = normalize_chat_endpoint(&cfg.base_url);
+    let (_reply, _tokens, actual_model) = call_chat_completions(
+        services,
+        &cfg,
+        vec![json!({ "role": "user", "content": "Reply with OK" })],
+        0.0,
+    )
+    .await?;
+    Ok((cfg.provider_label, actual_model, endpoint))
 }
 
 /// Generate social copy variants, rewrites, hashtags, threads, shortened posts, or alt-text.
@@ -261,7 +407,8 @@ pub async fn generate_content(
         }),
     ];
 
-    let (raw_text, _tokens) = call_chat_completions(services, &cfg, messages, 0.7).await?;
+    let (raw_text, _tokens, actual_model) =
+        call_chat_completions(services, &cfg, messages, 0.7).await?;
     let variants: Vec<String> = raw_text
         .split("---VARIANT---")
         .map(|s| s.trim().to_string())
@@ -274,7 +421,7 @@ pub async fn generate_content(
         } else {
             variants
         },
-        model: cfg.model,
+        model: actual_model,
         provider: cfg.provider_label,
     })
 }
@@ -309,23 +456,7 @@ pub async fn copilot_chat(
     let cfg = resolve_ai_config(services, org_id).await?;
     let now_unix = services.clock.now_unix();
     let now_str = services.clock.now_rfc3339();
-
-    // Persist user message
-    let user_msg_id = new_uuid_v7(now_unix * 1000);
-    services
-        .db
-        .execute(
-            "INSERT INTO ai_messages (id, conversation_id, organization_id, role, content, created_at) \
-             VALUES (?, ?, ?, 'user', ?, ?)",
-            &[
-                DbValue::from(user_msg_id),
-                DbValue::from(conversation_id),
-                DbValue::from(org_id),
-                DbValue::from(user_message.trim()),
-                DbValue::from(now_str.clone()),
-            ],
-        )
-        .await?;
+    let trimmed_user_msg = user_message.trim();
 
     // Build compact workspace context for the assistant
     let channels = services
@@ -376,9 +507,29 @@ pub async fn copilot_chat(
             messages.push(json!({ "role": role, "content": content }));
         }
     }
+    messages.push(json!({ "role": "user", "content": trimmed_user_msg }));
 
-    let (assistant_text, tokens_used) =
+    // Call AI provider BEFORE inserting the user message so transient 429/404 errors
+    // never leave orphaned unanswered user messages in conversation history.
+    let (assistant_text, tokens_used, actual_model) =
         call_chat_completions(services, &cfg, messages, 0.7).await?;
+
+    let user_msg_id = new_uuid_v7(now_unix * 1000);
+    services
+        .db
+        .execute(
+            "INSERT INTO ai_messages (id, conversation_id, organization_id, role, content, created_at) \
+             VALUES (?, ?, ?, 'user', ?, ?)",
+            &[
+                DbValue::from(user_msg_id),
+                DbValue::from(conversation_id),
+                DbValue::from(org_id),
+                DbValue::from(trimmed_user_msg),
+                DbValue::from(now_str),
+            ],
+        )
+        .await?;
+
     let assistant_ts = services.clock.now_rfc3339();
     let assistant_msg_id = new_uuid_v7(services.clock.now_unix() * 1000 + 1);
 
@@ -402,7 +553,7 @@ pub async fn copilot_chat(
     let title = conv
         .get_str("title")
         .filter(|t| !t.trim().is_empty())
-        .unwrap_or_else(|| user_message.trim().chars().take(60).collect());
+        .unwrap_or_else(|| trimmed_user_msg.chars().take(60).collect());
 
     services
         .db
@@ -410,7 +561,7 @@ pub async fn copilot_chat(
             "UPDATE ai_conversations SET title = ?, model = ?, updated_at = ? WHERE id = ?",
             &[
                 DbValue::from(title),
-                DbValue::from(cfg.model),
+                DbValue::from(actual_model),
                 DbValue::from(assistant_ts.clone()),
                 DbValue::from(conversation_id),
             ],
@@ -425,4 +576,41 @@ pub async fn copilot_chat(
         tokens_used,
         created_at: assistant_ts,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_chat_endpoint_handles_openrouter_and_common_providers() {
+        assert_eq!(
+            normalize_chat_endpoint("https://openrouter.ai"),
+            "https://openrouter.ai/api/v1/chat/completions"
+        );
+        assert_eq!(
+            normalize_chat_endpoint("https://openrouter.ai/api/"),
+            "https://openrouter.ai/api/v1/chat/completions"
+        );
+        assert_eq!(
+            normalize_chat_endpoint("https://openrouter.ai/api/v1"),
+            "https://openrouter.ai/api/v1/chat/completions"
+        );
+        assert_eq!(
+            normalize_chat_endpoint("https://api.openai.com"),
+            "https://api.openai.com/v1/chat/completions"
+        );
+        assert_eq!(
+            normalize_chat_endpoint("https://api.groq.com/openai"),
+            "https://api.groq.com/openai/v1/chat/completions"
+        );
+        assert_eq!(
+            normalize_chat_endpoint("https://generativelanguage.googleapis.com"),
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+        );
+        assert_eq!(
+            normalize_chat_endpoint("https://openrouter.ai/api/v1/chat/completions"),
+            "https://openrouter.ai/api/v1/chat/completions"
+        );
+    }
 }
