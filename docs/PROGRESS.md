@@ -19,7 +19,7 @@
 | 11 | Root-Cause Bug & Security Remediation | Bug Hunter | **DONE** | [docs/review/bug-fixes.md](./review/bug-fixes.md) (7/7 Critical, 16/16 High, 11/11 Medium fixed) |
 | 12 | Live E2E, Security, RBAC & Perf QA | QA & Testing Agent | **DONE** | [docs/review/qa-report.md](./review/qa-report.md) (34/34 unit + 15/15 live E2E pass; 13.7ms calendar) |
 | 13 | GitHub Repository (`postiz-my`) | Boss/Manager Agent | **DONE** | `https://github.com/leoridwan/postiz-my` |
-| 14 | Cloudflare Production Deployment | DevOps Expert | **AWAITING PERMISSION** | All configs verified; waiting for user to say `"Deploy to Cloudflare"` |
+| 14 | Cloudflare Production Deployment | DevOps Expert | **DONE (LIVE)** | https://mcp.amarshop.win (Workers Free + D1 `postiz-my-db` + R2 `postiz-my-media` + Cron `* * * * *`) |
 
 ## Completed Feature Checklist
 

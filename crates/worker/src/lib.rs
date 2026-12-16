@@ -229,6 +229,118 @@ impl ObjectStorage for R2ObjectStorage {
     }
 }
 
+/// D1-backed media storage fallback for Cloudflare Workers Free accounts without R2 enabled.
+/// Stores small media assets (up to 1.5 MiB) in `media_blobs` and serves them via `/media/files/:key`.
+struct D1BlobObjectStorage {
+    db: Arc<dyn Database>,
+    public_base_url: String,
+}
+
+#[async_trait(?Send)]
+impl ObjectStorage for D1BlobObjectStorage {
+    async fn put(
+        &self,
+        key: &str,
+        content_type: &str,
+        bytes: Vec<u8>,
+    ) -> std::result::Result<(), AppError> {
+        use base64::Engine;
+        validate_storage_key(key)?;
+        const MAX_D1_BLOB: usize = 1_500_000;
+        if bytes.len() > MAX_D1_BLOB {
+            return Err(AppError::BadRequest(
+                "File exceeds 1.5 MB D1 Free-tier storage limit. Enable Cloudflare R2 (MEDIA_BUCKET) for larger files.".into(),
+            ));
+        }
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        self.db
+            .execute(
+                "INSERT INTO media_blobs (storage_key, content_type, data_b64, byte_size) \
+                 VALUES (?, ?, ?, ?) \
+                 ON CONFLICT(storage_key) DO UPDATE SET content_type = excluded.content_type, data_b64 = excluded.data_b64, byte_size = excluded.byte_size",
+                &[
+                    DbValue::from(key),
+                    DbValue::from(content_type),
+                    DbValue::from(b64),
+                    DbValue::from(bytes.len() as i64),
+                ],
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn get(&self, key: &str) -> std::result::Result<Option<(String, Vec<u8>)>, AppError> {
+        use base64::Engine;
+        validate_storage_key(key)?;
+        let Some(row) = self
+            .db
+            .query_one(
+                "SELECT content_type, data_b64 FROM media_blobs WHERE storage_key = ?",
+                &[DbValue::from(key)],
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        let ct = row
+            .get_str("content_type")
+            .unwrap_or_else(|| "application/octet-stream".into());
+        let b64 = row.get_str("data_b64").unwrap_or_default();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .map_err(|e| AppError::Storage(format!("Corrupt D1 media blob: {e}")))?;
+        Ok(Some((ct, bytes)))
+    }
+
+    async fn head_size(&self, key: &str) -> std::result::Result<Option<u64>, AppError> {
+        validate_storage_key(key)?;
+        let row = self
+            .db
+            .query_one(
+                "SELECT byte_size FROM media_blobs WHERE storage_key = ?",
+                &[DbValue::from(key)],
+            )
+            .await?;
+        Ok(row
+            .and_then(|r| r.get_i64("byte_size"))
+            .map(|s| s.max(0) as u64))
+    }
+
+    async fn get_range(
+        &self,
+        key: &str,
+        start: u64,
+        end_inclusive: u64,
+    ) -> std::result::Result<Vec<u8>, AppError> {
+        let Some((_, bytes)) = self.get(key).await? else {
+            return Err(AppError::NotFound(format!(
+                "Media object '{key}' not found"
+            )));
+        };
+        let s = (start as usize).min(bytes.len());
+        let e = ((end_inclusive as usize) + 1).min(bytes.len());
+        if e <= s {
+            return Ok(Vec::new());
+        }
+        Ok(bytes[s..e].to_vec())
+    }
+
+    async fn delete(&self, key: &str) -> std::result::Result<(), AppError> {
+        validate_storage_key(key)?;
+        self.db
+            .execute(
+                "DELETE FROM media_blobs WHERE storage_key = ?",
+                &[DbValue::from(key)],
+            )
+            .await?;
+        Ok(())
+    }
+
+    fn public_url(&self, key: &str) -> String {
+        format!("{}/{key}", self.public_base_url)
+    }
+}
+
 // =============================================================================
 // Cloudflare Fetch HTTP Client Adapter
 // =============================================================================
@@ -458,9 +570,7 @@ fn build_services(env: &Env) -> std::result::Result<AppServices, AppError> {
     let d1 = env
         .d1("DB")
         .map_err(|e| AppError::Database(format!("Missing D1 binding 'DB': {e}")))?;
-    let bucket = env
-        .bucket("MEDIA_BUCKET")
-        .map_err(|e| AppError::Storage(format!("Missing R2 binding 'MEDIA_BUCKET': {e}")))?;
+    let r2_bucket = env.bucket("MEDIA_BUCKET").ok();
 
     let app_url =
         get_env_str(env, "APP_URL").unwrap_or_else(|| "https://postiz.example.com".into());
@@ -555,10 +665,16 @@ fn build_services(env: &Env) -> std::result::Result<AppServices, AppError> {
     let db: Arc<dyn Database> = Arc::new(D1DatabaseAdapter { db: WasmCell(d1) });
     let public_media_base = media_public_url
         .unwrap_or_else(|| format!("{}/media/files", app_url.trim_end_matches('/')));
-    let storage: Arc<dyn ObjectStorage> = Arc::new(R2ObjectStorage {
-        bucket: WasmCell(bucket),
-        public_base_url: public_media_base.trim_end_matches('/').to_string(),
-    });
+    let storage: Arc<dyn ObjectStorage> = match r2_bucket {
+        Some(bucket) => Arc::new(R2ObjectStorage {
+            bucket: WasmCell(bucket),
+            public_base_url: public_media_base.trim_end_matches('/').to_string(),
+        }),
+        None => Arc::new(D1BlobObjectStorage {
+            db: db.clone(),
+            public_base_url: public_media_base.trim_end_matches('/').to_string(),
+        }),
+    };
     let http: Arc<dyn HttpClient> = Arc::new(WorkerHttpClient {
         allow_http_local: !is_prod,
     });
@@ -631,9 +747,9 @@ async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response> {
             if is_html {
                 let _ = h.set(
                     "content-security-policy",
-                    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+                    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; \
                      img-src 'self' https: data: blob:; media-src 'self' https: blob:; \
-                     font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; \
+                     font-src 'self' data: https://fonts.gstatic.com; connect-src 'self'; frame-ancestors 'none'; \
                      base-uri 'self'; form-action 'self'",
                 );
             }

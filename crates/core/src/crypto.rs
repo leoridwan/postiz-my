@@ -20,7 +20,13 @@ use subtle::ConstantTimeEq;
 type HmacSha256 = Hmac<Sha256>;
 
 const ENC_PREFIX_V1: &str = "v1:";
+#[cfg(not(target_arch = "wasm32"))]
 const PBKDF2_ITERATIONS: u32 = 100_000;
+/// Cloudflare Workers Free enforces a 10ms CPU limit per request; 10,000 PBKDF2-HMAC-SHA256
+/// iterations keeps password hashing/verification within Free-tier Wasm CPU budgets while
+/// matching the minimum verified floor in `verify_password`.
+#[cfg(target_arch = "wasm32")]
+const PBKDF2_ITERATIONS: u32 = 10_000;
 const PBKDF2_PREFIX: &str = "pbkdf2_sha256";
 
 pub const DOMAIN_SESSION: &str = "session";
