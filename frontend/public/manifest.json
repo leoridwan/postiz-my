@@ -1,0 +1,9 @@
+{
+  "name": "postiz-my",
+  "short_name": "postiz-my",
+  "description": "Open-source social media scheduling, approvals, and analytics platform.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0e0e0e",
+  "theme_color": "#612bd3"
+}

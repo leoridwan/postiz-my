@@ -1,0 +1,55 @@
+# ==============================================================================
+# postiz-my — 1-Container Self-Hosted Docker Compose Stack
+# ==============================================================================
+# Zero Temporal. Zero Elasticsearch. Zero Redis. Zero Spotlight.
+# Embedded SQLite + local media live cleanly in a single named volume.
+#
+# Quickstart:
+#   1. cp .env.example .env
+#   2. Generate a 32-byte key: openssl rand -hex 32
+#      and set MASTER_KEY in .env (plus APP_URL if behind a domain).
+#   3. docker compose up -d --build
+# ==============================================================================
+
+services:
+  postiz:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: postiz-my:latest
+    container_name: postiz-my
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8080}:8080"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Only 3 required variables (DATABASE_URL and APP_URL have sane local defaults;
+      # MASTER_KEY is mandatory so instances never boot with a weak hardcoded secret).
+      DATABASE_URL: "${DATABASE_URL:-sqlite:///data/postiz.db?mode=rwc}"
+      APP_URL: "${APP_URL:-http://localhost:8080}"
+      MASTER_KEY: "${MASTER_KEY:?MASTER_KEY is required — generate one with: openssl rand -hex 32}"
+      MEDIA_DIR: "/data/media"
+      STORAGE_DIR: "/data/media"
+      FRONTEND_DIST_DIR: "/app/frontend/dist"
+      HOST: "0.0.0.0"
+      PORT: "8080"
+    volumes:
+      - postiz_data:/data
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  postiz_data:
+    driver: local

@@ -1,0 +1,19 @@
+postiz-my — Open-Source Rust-Powered Social Media Scheduling Platform
+Copyright (C) 2026 postiz-my contributors
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published
+by the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License (LICENSE) for more details.
+
+Attribution & Reference Notice:
+postiz-my is an independent Rust + React re-implementation inspired by
+and referencing Postiz (https://github.com/gitroomhq/postiz-app),
+originally licensed under GNU AGPL-3.0 by Gitroom / Nevo David and contributors.
+All requirements of GNU AGPL-3.0 (including Section 13 remote network
+interaction source availability) are preserved and honored by postiz-my.

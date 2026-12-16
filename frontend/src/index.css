@@ -1,0 +1,99 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root,
+.dark {
+  --bg-canvas: #0e0e0e;
+  --bg-panel: #1a1919;
+  --bg-elevated: #222121;
+  --bg-hover: #201f1f;
+  --border-subtle: #252525;
+  --border-hairline: #212121;
+  --text-primary: #ffffff;
+  --text-muted: #999999;
+  --brand-soft: rgba(97, 43, 211, 0.22);
+  --brand-soft-text: #c4a7ff;
+  color-scheme: dark;
+}
+
+.light {
+  --bg-canvas: #f0f2f4;
+  --bg-panel: #ffffff;
+  --bg-elevated: #f8f9fb;
+  --bg-hover: #f4f6f8;
+  --border-subtle: #eaecee;
+  --border-hairline: #e7e9eb;
+  --text-primary: #0e0e0e;
+  --text-muted: #666b71;
+  --brand-soft: #ebe8ff;
+  --brand-soft-text: #3900b2;
+  color-scheme: light;
+}
+
+@layer base {
+  html,
+  body {
+    height: 100%;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  * {
+    border-color: var(--border-subtle);
+  }
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.28);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 128, 0.45);
+}
+
+/* Diagonal subtle stripe for past calendar slots (Postiz signature touch) */
+.repeated-strip {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 6px,
+    rgba(128, 128, 128, 0.05) 6px,
+    rgba(128, 128, 128, 0.05) 12px
+  );
+}
+
+@layer components {
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-ai {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-ai px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-ai-hover disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-subtle bg-elevated px-3.5 py-2 text-sm font-medium text-fg transition hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-muted transition hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-danger {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-sm font-medium text-red-400 transition hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .input {
+    @apply w-full rounded-lg border border-subtle bg-elevated px-3 py-2 text-sm text-fg placeholder:text-muted focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25;
+  }
+  .card {
+    @apply rounded-shell border border-subtle bg-panel;
+  }
+}

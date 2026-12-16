@@ -1,0 +1,23 @@
+[package]
+name = "postiz-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Self-hosted single-binary Rust HTTP server & scheduler for postiz-my."
+
+[dependencies]
+postiz-core = { path = "../core" }
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+hex.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "fs", "signal"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "http1"] }
+http-body-util = "0.1"
+bytes = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "multipart"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

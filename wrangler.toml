@@ -1,0 +1,173 @@
+# ==============================================================================
+# postiz-my — Cloudflare Workers Production Configuration
+# ==============================================================================
+# Architecture: Single-origin edge deployment
+#   - Rust API + Cron + Queue Consumer : crates/worker (wasm32-unknown-unknown)
+#   - React SPA Static Assets          : frontend/dist via [assets]
+#   - Relational Database              : Cloudflare D1 (shared migrations/)
+#   - Media Object Storage             : Cloudflare R2 (custom public domain)
+#   - Async Publishing & Fan-Out       : Cloudflare Queues + Dead-Letter Queue
+#
+# First-time setup:
+#   1. Authenticate:  wrangler login
+#   2. Create resources (or run ./scripts/deploy-cloudflare.sh / .ps1):
+#        wrangler d1 create postiz-my-db
+#        wrangler r2 bucket create postiz-my-media
+#        wrangler r2 bucket create postiz-my-media-preview
+#        wrangler queues create postiz-publish-dlq
+#        wrangler queues create postiz-publish-queue
+#   3. Replace REPLACE_WITH_D1_DATABASE_ID below with the UUID returned by step 2.
+#   4. Set required secret (NEVER put secrets in [vars]!):
+#        wrangler secret put MASTER_KEY
+#   5. Apply D1 migrations:
+#        wrangler d1 migrations apply postiz-my-db --remote
+#   6. Build frontend & deploy (only when ready):
+#        cd frontend && npm ci && npm run build && cd ..
+#        wrangler deploy
+# ==============================================================================
+
+name = "postiz-my"
+main = "crates/worker/build/worker/shim.mjs"
+compatibility_date = "2025-10-01"
+workers_dev = true
+
+# Build the Rust Worker crate for wasm32-unknown-unknown via worker-build.
+# Requires: cargo install worker-build && rustup target add wasm32-unknown-unknown
+[build]
+command = "worker-build --release"
+cwd = "crates/worker"
+
+# ------------------------------------------------------------------------------
+# Workers Static Assets — serves Vite React SPA on the SAME ORIGIN as /api/*
+# Eliminates CORS preflight issues and split-domain OAuth cookie bugs.
+# Static asset requests do not invoke the Worker or consume Worker invocations.
+# ------------------------------------------------------------------------------
+[assets]
+directory = "frontend/dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = [
+  "/api/*",
+  "/public/*",
+  "/media/files/*",
+  "/healthz",
+  "/readyz",
+  "/s/*",
+]
+
+# ------------------------------------------------------------------------------
+# Cloudflare D1 — Relational SQLite database (shared schema in migrations/)
+# Run: wrangler d1 create postiz-my-db
+# ------------------------------------------------------------------------------
+[[d1_databases]]
+binding = "DB"
+database_name = "postiz-my-db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+# ------------------------------------------------------------------------------
+# Cloudflare R2 — Zero-egress media storage
+# Attach a public custom domain (e.g. https://media.yourdomain.com) in the
+# Cloudflare Dashboard so URL-pull platforms (Instagram, Facebook, Threads,
+# TikTok Photos, Pinterest) can fetch media directly with zero 3xx redirects.
+# ------------------------------------------------------------------------------
+[[r2_buckets]]
+binding = "MEDIA_BUCKET"
+bucket_name = "postiz-my-media"
+preview_bucket_name = "postiz-my-media-preview"
+
+# ------------------------------------------------------------------------------
+# Cloudflare Queues — Decoupled publishing, async status polling, webhooks, email
+# NOTE: Cloudflare Queues requires the Workers Paid plan ($5/month).
+# On Workers Free, comment out both [[queues.*]] sections below; the * * * * *
+# cron trigger falls back to bounded in-band execution for solo low-volume use.
+# ------------------------------------------------------------------------------
+[[queues.producers]]
+binding = "PUBLISH_QUEUE"
+queue = "postiz-publish-queue"
+
+[[queues.consumers]]
+queue = "postiz-publish-queue"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 5
+dead_letter_queue = "postiz-publish-dlq"
+max_concurrency = 10
+
+# ------------------------------------------------------------------------------
+# Cron Trigger — Every minute:
+#   - Claim due scheduled posts & enqueue PublishPost jobs
+#   - Poll pending async video transcoding containers (CheckPostStatus)
+#   - Proactively refresh expiring OAuth tokens (< 25% TTL remaining)
+#   - Poll active RSS/Atom feeds with ETag/If-Modified-Since caching
+# ------------------------------------------------------------------------------
+[triggers]
+crons = ["* * * * *"]
+
+# ------------------------------------------------------------------------------
+# Observability & Resource Limits
+# ------------------------------------------------------------------------------
+[observability]
+enabled = true
+
+# Workers Paid allows raising CPU limit up to 300,000 ms (5 min) for large
+# chunked video uploads or bulk CSV imports. Uncomment on Paid plans if needed:
+# [limits]
+# cpu_ms = 60000
+
+# ------------------------------------------------------------------------------
+# Non-Secret Runtime Variables
+# ------------------------------------------------------------------------------
+[vars]
+# Canonical public origin of your postiz-my deployment (NO trailing slash).
+APP_URL = "https://postiz.example.com"
+
+# Public custom domain attached to the R2 bucket (NO trailing slash).
+# Required for Instagram, Facebook, Threads, TikTok Photos, and Pinterest URL-pull.
+MEDIA_PUBLIC_URL = "https://media.example.com"
+
+ENVIRONMENT = "production"
+LOG_LEVEL = "info"
+REGISTRATION_ENABLED = "true"
+SOURCE_REPO_URL = "https://github.com/postiz-my/postiz-my"
+
+# ------------------------------------------------------------------------------
+# Secrets — Set via `wrangler secret put <NAME>` (NEVER commit to wrangler.toml)
+# ------------------------------------------------------------------------------
+# REQUIRED:
+#   wrangler secret put MASTER_KEY
+#     -> 32-byte random hex (64 chars) or base64 key used for mandatory
+#        AES-256-GCM encryption of OAuth tokens & provider secrets in D1,
+#        plus domain-separated session/CSRF/review-link signing.
+#        Generate with: openssl rand -hex 32
+#
+# OPTIONAL (can also be configured securely inside the Admin UI — stored encrypted):
+#   AI Copywriting / Alt-Text:
+#     wrangler secret put OPENAI_API_KEY
+#     wrangler secret put ANTHROPIC_API_KEY
+#     wrangler secret put GEMINI_API_KEY
+#
+#   Transactional Email Notifications:
+#     wrangler secret put RESEND_API_KEY
+#     wrangler secret put EMAIL_FROM
+#
+#   R2 Presigned Multipart Uploads (>100 MB videos direct from browser to R2):
+#     wrangler secret put R2_ACCOUNT_ID
+#     wrangler secret put R2_ACCESS_KEY_ID
+#     wrangler secret put R2_SECRET_ACCESS_KEY
+#
+#   Social Provider OAuth Overrides (optional — Admin UI Provider Setup Wizard
+#   is recommended so you never need to redeploy to add/rotate social apps):
+#     wrangler secret put FACEBOOK_APP_ID / FACEBOOK_APP_SECRET
+#     wrangler secret put INSTAGRAM_APP_ID / INSTAGRAM_APP_SECRET
+#     wrangler secret put THREADS_APP_ID / THREADS_APP_SECRET
+#     wrangler secret put X_CLIENT_ID / X_CLIENT_SECRET
+#     wrangler secret put LINKEDIN_CLIENT_ID / LINKEDIN_CLIENT_SECRET
+#     wrangler secret put GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (also YOUTUBE_CLIENT_ID / GOOGLE_GMB_CLIENT_ID)
+#     wrangler secret put TIKTOK_CLIENT_ID / TIKTOK_CLIENT_SECRET
+#     wrangler secret put PINTEREST_APP_ID / PINTEREST_APP_SECRET (or PINTEREST_CLIENT_ID / PINTEREST_CLIENT_SECRET)
+#     wrangler secret put REDDIT_CLIENT_ID / REDDIT_CLIENT_SECRET
+#     wrangler secret put DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET / DISCORD_BOT_TOKEN
+#     wrangler secret put SLACK_CLIENT_ID / SLACK_CLIENT_SECRET
+#     wrangler secret put TELEGRAM_BOT_TOKEN
+#     wrangler secret put MASTODON_CLIENT_ID / MASTODON_CLIENT_SECRET
