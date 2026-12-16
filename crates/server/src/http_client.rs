@@ -2,7 +2,9 @@
 //! plus UTC `SystemClock`.
 
 use async_trait::async_trait;
-use postiz_core::ports::{AppError, Clock, HttpBody, HttpClient, HttpMethod, HttpRequest, HttpResponse};
+use postiz_core::ports::{
+    AppError, Clock, HttpBody, HttpClient, HttpMethod, HttpRequest, HttpResponse,
+};
 use postiz_core::security::{is_blocked_ip, validate_outbound_url};
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::multipart::{Form, Part};
@@ -114,9 +116,9 @@ impl HttpClient for ReqwestHttpClient {
                         part = part.file_name(fname);
                     }
                     if let Some(ct) = p.content_type {
-                        part = part
-                            .mime_str(&ct)
-                            .map_err(|e| AppError::External(format!("Invalid multipart mime '{ct}': {e}")))?;
+                        part = part.mime_str(&ct).map_err(|e| {
+                            AppError::External(format!("Invalid multipart mime '{ct}': {e}"))
+                        })?;
                     }
                     form = form.part(p.name, part);
                 }

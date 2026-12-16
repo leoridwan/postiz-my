@@ -123,22 +123,25 @@ pub async fn oauth_browser_callback(
     Ok(ApiResponse::redirect(&target, false))
 }
 
-async fn list_providers(services: &AppServices, ctx: &AuthContext) -> Result<ApiResponse, AppError> {
+async fn list_providers(
+    services: &AppServices,
+    ctx: &AuthContext,
+) -> Result<ApiResponse, AppError> {
     let caps_list = services.providers.list_capabilities();
     let mut out = Vec::with_capacity(caps_list.len());
 
     for caps in caps_list {
-        let (cfg, source) = resolve_provider_client_config(services, &ctx.org_id, caps.identifier, None)
-            .await
-            .unwrap_or_else(|_| (Default::default(), "none"));
+        let (cfg, source) =
+            resolve_provider_client_config(services, &ctx.org_id, caps.identifier, None)
+                .await
+                .unwrap_or_else(|_| (Default::default(), "none"));
 
         let requires_app_creds = matches!(
             caps.auth_kind,
             AuthKind::OAuth2 | AuthKind::OAuth2Pkce | AuthKind::OAuth2DynamicInstance
         );
         let configured = if requires_app_creds {
-            !cfg.client_id.trim().is_empty()
-                || caps.auth_kind == AuthKind::OAuth2DynamicInstance
+            !cfg.client_id.trim().is_empty() || caps.auth_kind == AuthKind::OAuth2DynamicInstance
         } else {
             true
         };
@@ -147,7 +150,10 @@ async fn list_providers(services: &AppServices, ctx: &AuthContext) -> Result<Api
         if let Value::Object(ref mut map) = val {
             map.insert("configured".into(), json!(configured));
             map.insert("config_source".into(), json!(source));
-            map.insert("callback_url".into(), json!(services.callback_url(caps.identifier)));
+            map.insert(
+                "callback_url".into(),
+                json!(services.callback_url(caps.identifier)),
+            );
         }
         out.push(val);
     }
@@ -212,7 +218,9 @@ async fn list_provider_configs(
             .unwrap_or_else(|| services.config.ai_model.clone());
         (
             "db",
-            r.get_str("client_secret_enc").map(|s| !s.is_empty()).unwrap_or(false),
+            r.get_str("client_secret_enc")
+                .map(|s| !s.is_empty())
+                .unwrap_or(false),
             model,
             base_url,
         )
@@ -266,7 +274,9 @@ async fn upsert_provider_config(
         return Err(AppError::Forbidden("ADMIN or OWNER role required".into()));
     }
     if provider_id != "ai" && services.providers.get(provider_id).is_none() {
-        return Err(AppError::NotFound(format!("Unknown provider '{provider_id}'")));
+        return Err(AppError::NotFound(format!(
+            "Unknown provider '{provider_id}'"
+        )));
     }
 
     let body: UpsertProviderConfigReq = req.json()?;
@@ -274,7 +284,9 @@ async fn upsert_provider_config(
     let id = services.new_id();
 
     let secret_enc = match body.client_secret.as_deref() {
-        Some(s) if !s.trim().is_empty() => Some(encrypt_secret(&services.config.master_key, s.trim())?),
+        Some(s) if !s.trim().is_empty() => {
+            Some(encrypt_secret(&services.config.master_key, s.trim())?)
+        }
         _ => None,
     };
     let extra_enc = match body.extra_config {
@@ -382,7 +394,10 @@ async fn test_provider_config(
 // Customers (Agency Clients)
 // =============================================================================
 
-async fn list_customers(services: &AppServices, ctx: &AuthContext) -> Result<ApiResponse, AppError> {
+async fn list_customers(
+    services: &AppServices,
+    ctx: &AuthContext,
+) -> Result<ApiResponse, AppError> {
     let rows = services
         .db
         .query(
@@ -532,7 +547,11 @@ async fn delete_customer(
         .db
         .execute(
             "UPDATE customers SET deleted_at = ? WHERE id = ? AND organization_id = ?",
-            &[DbValue::from(now), DbValue::from(id), DbValue::from(ctx.org_id.clone())],
+            &[
+                DbValue::from(now),
+                DbValue::from(id),
+                DbValue::from(ctx.org_id.clone()),
+            ],
         )
         .await?;
     Ok(ApiResponse::ok(&json!({ "ok": true })))
@@ -556,7 +575,12 @@ pub async fn list_integrations(
 
     let integrations: Vec<IntegrationDto> = rows
         .iter()
-        .filter(|r| can_access_customer(ctx.customer_ids.as_deref(), r.get_str("customer_id").as_deref()))
+        .filter(|r| {
+            can_access_customer(
+                ctx.customer_ids.as_deref(),
+                r.get_str("customer_id").as_deref(),
+            )
+        })
         .filter_map(|r| IntegrationDto::from_row(r).ok())
         .collect();
 
@@ -570,7 +594,9 @@ async fn get_auth_url(
     req: &ApiRequest,
 ) -> Result<ApiResponse, AppError> {
     if !ctx.role.can_schedule_direct() {
-        return Err(AppError::Forbidden("Insufficient permissions to connect channels".into()));
+        return Err(AppError::Forbidden(
+            "Insufficient permissions to connect channels".into(),
+        ));
     }
 
     let provider = services
@@ -680,7 +706,9 @@ async fn connect_provider(
     req: &ApiRequest,
 ) -> Result<ApiResponse, AppError> {
     if !ctx.role.can_schedule_direct() {
-        return Err(AppError::Forbidden("Insufficient permissions to connect channels".into()));
+        return Err(AppError::Forbidden(
+            "Insufficient permissions to connect channels".into(),
+        ));
     }
 
     let provider = services
@@ -702,18 +730,27 @@ async fn connect_provider(
             .get("webhook_url")
             .map(|s| s.trim().is_empty())
             .unwrap_or(true)
-        && body.code.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false));
+        && body
+            .code
+            .as_deref()
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false));
 
     // H-1: Strictly require and atomically consume server-side OAuth state for OAuth2 flows
     let now_rfc = services.now_rfc3339();
-    if let Some(ref st) = body.state.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(st) = body
+        .state
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         let state_row = services
             .db
             .query_one(
                 "SELECT pkce_verifier, extra_json FROM oauth_states \
                  WHERE state = ? AND organization_id = ? AND user_id = ? AND provider_id = ? AND expires_at > ?",
                 &[
-                    DbValue::from(*st),
+                    DbValue::from(st),
                     DbValue::from(ctx.org_id.clone()),
                     DbValue::from(ctx.user_id.clone()),
                     DbValue::from(provider_id),
@@ -729,7 +766,7 @@ async fn connect_provider(
                     .execute(
                         "DELETE FROM oauth_states WHERE state = ? AND organization_id = ? AND user_id = ?",
                         &[
-                            DbValue::from(*st),
+                            DbValue::from(st),
                             DbValue::from(ctx.org_id.clone()),
                             DbValue::from(ctx.user_id.clone()),
                         ],
@@ -818,7 +855,8 @@ async fn connect_provider(
     let expires_at = auth_details
         .expires_in_secs
         .map(|s| unix_to_rfc3339(services.now_unix() + s));
-    let scopes_json = serde_json::to_string(&auth_details.granted_scopes).unwrap_or_else(|_| "[]".into());
+    let scopes_json =
+        serde_json::to_string(&auth_details.granted_scopes).unwrap_or_else(|_| "[]".into());
     let now = services.now_rfc3339();
     let new_id = services.new_id();
     let in_between = caps.requires_two_step_target;
@@ -910,9 +948,10 @@ async fn connect_provider(
                     }),
                 );
             }
-            if let Ok(enc_targets) =
-                encrypt_secret(&services.config.master_key, &Value::Object(target_map).to_string())
-            {
+            if let Ok(enc_targets) = encrypt_secret(
+                &services.config.master_key,
+                &Value::Object(target_map).to_string(),
+            ) {
                 let state_key = format!("targets:{}", integration_dto.id);
                 let exp = unix_to_rfc3339(services.now_unix() + 900);
                 let _ = services
@@ -1115,7 +1154,11 @@ async fn select_target(
     };
     let final_name = resolved_name
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| existing.get_str("name").unwrap_or_else(|| body.target_id.clone()));
+        .unwrap_or_else(|| {
+            existing
+                .get_str("name")
+                .unwrap_or_else(|| body.target_id.clone())
+        });
 
     services
         .db
@@ -1150,7 +1193,9 @@ async fn select_target(
         .await?
         .ok_or_else(|| AppError::NotFound("Integration not found".into()))?;
 
-    Ok(ApiResponse::ok(&json!({ "integration": IntegrationDto::from_row(&row)? })))
+    Ok(ApiResponse::ok(
+        &json!({ "integration": IntegrationDto::from_row(&row)? }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -1178,7 +1223,11 @@ async fn demo_connect(
 
     let id = services.new_id();
     let now = services.now_rfc3339();
-    let internal_id = format!("demo_{}_{}", body.provider_id, &sha256_hex(id.as_bytes())[..8]);
+    let internal_id = format!(
+        "demo_{}_{}",
+        body.provider_id,
+        &sha256_hex(id.as_bytes())[..8]
+    );
     let display_name = body
         .name
         .filter(|s| !s.trim().is_empty())
@@ -1217,11 +1266,16 @@ async fn demo_connect(
 
     let row = services
         .db
-        .query_one("SELECT * FROM integrations WHERE id = ?", &[DbValue::from(id)])
+        .query_one(
+            "SELECT * FROM integrations WHERE id = ?",
+            &[DbValue::from(id)],
+        )
         .await?
         .ok_or_else(|| AppError::Internal("Failed to load demo channel".into()))?;
 
-    Ok(ApiResponse::created(&json!({ "integration": IntegrationDto::from_row(&row)? })))
+    Ok(ApiResponse::created(
+        &json!({ "integration": IntegrationDto::from_row(&row)? }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -1272,7 +1326,9 @@ async fn update_integration(
         Some(_) => None,
         None => existing.get_str("customer_id"),
     };
-    let disabled = body.disabled.unwrap_or_else(|| existing.get_bool("disabled"));
+    let disabled = body
+        .disabled
+        .unwrap_or_else(|| existing.get_bool("disabled"));
     let now = services.now_rfc3339();
 
     services
@@ -1301,11 +1357,16 @@ async fn update_integration(
 
     let row = services
         .db
-        .query_one("SELECT * FROM integrations WHERE id = ?", &[DbValue::from(id)])
+        .query_one(
+            "SELECT * FROM integrations WHERE id = ?",
+            &[DbValue::from(id)],
+        )
         .await?
         .ok_or_else(|| AppError::NotFound("Integration not found".into()))?;
 
-    Ok(ApiResponse::ok(&json!({ "integration": IntegrationDto::from_row(&row)? })))
+    Ok(ApiResponse::ok(
+        &json!({ "integration": IntegrationDto::from_row(&row)? }),
+    ))
 }
 
 async fn refresh_integration(
@@ -1330,11 +1391,16 @@ async fn refresh_integration(
 
     let row = services
         .db
-        .query_one("SELECT * FROM integrations WHERE id = ?", &[DbValue::from(id)])
+        .query_one(
+            "SELECT * FROM integrations WHERE id = ?",
+            &[DbValue::from(id)],
+        )
         .await?
         .ok_or_else(|| AppError::NotFound("Integration not found".into()))?;
 
-    Ok(ApiResponse::ok(&json!({ "integration": IntegrationDto::from_row(&row)? })))
+    Ok(ApiResponse::ok(
+        &json!({ "integration": IntegrationDto::from_row(&row)? }),
+    ))
 }
 
 async fn delete_integration(
@@ -1343,7 +1409,9 @@ async fn delete_integration(
     id: &str,
 ) -> Result<ApiResponse, AppError> {
     if !ctx.role.can_manage_org() {
-        return Err(AppError::Forbidden("ADMIN or OWNER role required to disconnect channels".into()));
+        return Err(AppError::Forbidden(
+            "ADMIN or OWNER role required to disconnect channels".into(),
+        ));
     }
     let now = services.now_rfc3339();
     services

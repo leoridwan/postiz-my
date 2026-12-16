@@ -99,9 +99,12 @@ async fn slack_send_message(
     let _ = rt
         .http
         .send(
-            HttpRequest::new(HttpMethod::Post, format!("{SLACK_API_BASE}/conversations.join"))
-                .bearer(&ctx.access_token)
-                .json(json!({ "channel": channel })),
+            HttpRequest::new(
+                HttpMethod::Post,
+                format!("{SLACK_API_BASE}/conversations.join"),
+            )
+            .bearer(&ctx.access_token)
+            .json(json!({ "channel": channel })),
         )
         .await;
 
@@ -144,9 +147,12 @@ async fn slack_send_message(
     let resp = rt
         .http
         .send(
-            HttpRequest::new(HttpMethod::Post, format!("{SLACK_API_BASE}/chat.postMessage"))
-                .bearer(&ctx.access_token)
-                .json(body),
+            HttpRequest::new(
+                HttpMethod::Post,
+                format!("{SLACK_API_BASE}/chat.postMessage"),
+            )
+            .bearer(&ctx.access_token)
+            .json(body),
         )
         .await
         .map_err(|e| ProviderError::Retryable {
@@ -166,7 +172,10 @@ async fn slack_send_message(
         .to_string();
 
     // Best-effort permalink lookup
-    let mut release_url = format!("https://slack.com/archives/{channel}/p{}", ts.replace('.', ""));
+    let mut release_url = format!(
+        "https://slack.com/archives/{channel}/p{}",
+        ts.replace('.', "")
+    );
     let perm_url = format!(
         "{SLACK_API_BASE}/chat.getPermalink?channel={}&message_ts={}",
         urlencoding::encode(channel),
@@ -266,7 +275,11 @@ impl SocialProvider for SlackProvider {
     ) -> ProviderError {
         let err_code = serde_json::from_str::<Value>(body)
             .ok()
-            .and_then(|v| v.get("error").and_then(|s| s.as_str()).map(|s| s.to_string()))
+            .and_then(|v| {
+                v.get("error")
+                    .and_then(|s| s.as_str())
+                    .map(|s| s.to_string())
+            })
             .unwrap_or_else(|| format!("http_{status}"));
         if status == 401
             || matches!(
@@ -339,13 +352,16 @@ impl SocialProvider for SlackProvider {
         let resp = rt
             .http
             .send(
-                HttpRequest::new(HttpMethod::Post, format!("{SLACK_API_BASE}/oauth.v2.access"))
-                    .form(vec![
-                        ("client_id".into(), rt.config.client_id.clone()),
-                        ("client_secret".into(), secret.to_string()),
-                        ("code".into(), params.code),
-                        ("redirect_uri".into(), rt.config.redirect_uri.clone()),
-                    ]),
+                HttpRequest::new(
+                    HttpMethod::Post,
+                    format!("{SLACK_API_BASE}/oauth.v2.access"),
+                )
+                .form(vec![
+                    ("client_id".into(), rt.config.client_id.clone()),
+                    ("client_secret".into(), secret.to_string()),
+                    ("code".into(), params.code),
+                    ("redirect_uri".into(), rt.config.redirect_uri.clone()),
+                ]),
             )
             .await
             .map_err(|e| ProviderError::Retryable {
@@ -603,25 +619,24 @@ impl SocialProvider for TumblrProvider {
                 message: "Missing TUMBLR_CLIENT_SECRET configuration".into(),
                 raw_body: String::new(),
             })?;
-        let resp = rt
-            .http
-            .send(
-                HttpRequest::new(HttpMethod::Post, format!("{TUMBLR_API_BASE}/oauth2/token")).form(
-                    vec![
-                        ("grant_type".into(), "authorization_code".into()),
-                        ("client_id".into(), rt.config.client_id.clone()),
-                        ("client_secret".into(), secret.to_string()),
-                        ("code".into(), params.code),
-                        ("redirect_uri".into(), rt.config.redirect_uri.clone()),
-                    ],
-                ),
-            )
-            .await
-            .map_err(|e| ProviderError::Retryable {
-                provider: "tumblr",
-                message: e.to_string(),
-                raw_body: String::new(),
-            })?;
+        let resp =
+            rt.http
+                .send(
+                    HttpRequest::new(HttpMethod::Post, format!("{TUMBLR_API_BASE}/oauth2/token"))
+                        .form(vec![
+                            ("grant_type".into(), "authorization_code".into()),
+                            ("client_id".into(), rt.config.client_id.clone()),
+                            ("client_secret".into(), secret.to_string()),
+                            ("code".into(), params.code),
+                            ("redirect_uri".into(), rt.config.redirect_uri.clone()),
+                        ]),
+                )
+                .await
+                .map_err(|e| ProviderError::Retryable {
+                    provider: "tumblr",
+                    message: e.to_string(),
+                    raw_body: String::new(),
+                })?;
         if resp.status >= 400 {
             return Err(self.classify_error(resp.status, &resp.text(), resp.retry_after_secs()));
         }
@@ -635,7 +650,10 @@ impl SocialProvider for TumblrProvider {
             .get("refresh_token")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
-        let expires_in = tok.get("expires_in").and_then(|v| v.as_i64()).or(Some(3600));
+        let expires_in = tok
+            .get("expires_in")
+            .and_then(|v| v.as_i64())
+            .or(Some(3600));
 
         let info_resp = rt
             .http
@@ -691,24 +709,23 @@ impl SocialProvider for TumblrProvider {
                 message: "Missing TUMBLR_CLIENT_SECRET configuration".into(),
                 raw_body: String::new(),
             })?;
-        let resp = rt
-            .http
-            .send(
-                HttpRequest::new(HttpMethod::Post, format!("{TUMBLR_API_BASE}/oauth2/token")).form(
-                    vec![
-                        ("grant_type".into(), "refresh_token".into()),
-                        ("client_id".into(), rt.config.client_id.clone()),
-                        ("client_secret".into(), secret.to_string()),
-                        ("refresh_token".into(), refresh_token.to_string()),
-                    ],
-                ),
-            )
-            .await
-            .map_err(|e| ProviderError::Retryable {
-                provider: "tumblr",
-                message: e.to_string(),
-                raw_body: String::new(),
-            })?;
+        let resp =
+            rt.http
+                .send(
+                    HttpRequest::new(HttpMethod::Post, format!("{TUMBLR_API_BASE}/oauth2/token"))
+                        .form(vec![
+                            ("grant_type".into(), "refresh_token".into()),
+                            ("client_id".into(), rt.config.client_id.clone()),
+                            ("client_secret".into(), secret.to_string()),
+                            ("refresh_token".into(), refresh_token.to_string()),
+                        ]),
+                )
+                .await
+                .map_err(|e| ProviderError::Retryable {
+                    provider: "tumblr",
+                    message: e.to_string(),
+                    raw_body: String::new(),
+                })?;
         if resp.status >= 400 {
             return Err(self.classify_error(resp.status, &resp.text(), resp.retry_after_secs()));
         }
@@ -730,7 +747,10 @@ impl SocialProvider for TumblrProvider {
             picture_url: None,
             access_token,
             refresh_token: new_refresh,
-            expires_in_secs: tok.get("expires_in").and_then(|v| v.as_i64()).or(Some(3600)),
+            expires_in_secs: tok
+                .get("expires_in")
+                .and_then(|v| v.as_i64())
+                .or(Some(3600)),
             granted_scopes: TUMBLR_SCOPES.iter().map(|s| s.to_string()).collect(),
             instance_url: None,
             metadata: json!({}),
@@ -759,7 +779,10 @@ impl SocialProvider for TumblrProvider {
         }
         let mut out = Vec::new();
         if let Ok(val) = resp.json() {
-            if let Some(blogs) = val.pointer("/response/user/blogs").and_then(|v| v.as_array()) {
+            if let Some(blogs) = val
+                .pointer("/response/user/blogs")
+                .and_then(|v| v.as_array())
+            {
                 for b in blogs {
                     let Some(name) = b.get("name").and_then(|v| v.as_str()) else {
                         continue;
@@ -903,11 +926,15 @@ impl SocialProvider for TumblrProvider {
                 .multipart(parts)
         };
 
-        let resp = rt.http.send(req).await.map_err(|e| ProviderError::Retryable {
-            provider: "tumblr",
-            message: e.to_string(),
-            raw_body: String::new(),
-        })?;
+        let resp = rt
+            .http
+            .send(req)
+            .await
+            .map_err(|e| ProviderError::Retryable {
+                provider: "tumblr",
+                message: e.to_string(),
+                raw_body: String::new(),
+            })?;
         if resp.status >= 400 {
             return Err(self.classify_error(resp.status, &resp.text(), resp.retry_after_secs()));
         }
@@ -1508,22 +1535,21 @@ impl SocialProvider for LemmyProvider {
                 raw_body: String::new(),
             })?;
 
-        let resp = rt
-            .http
-            .send(
-                HttpRequest::new(HttpMethod::Post, format!("{service}/api/v3/user/login")).json(
-                    json!({
-                        "username_or_email": identifier,
-                        "password": password,
-                    }),
-                ),
-            )
-            .await
-            .map_err(|e| ProviderError::Retryable {
-                provider: "lemmy",
-                message: e.to_string(),
-                raw_body: String::new(),
-            })?;
+        let resp =
+            rt.http
+                .send(
+                    HttpRequest::new(HttpMethod::Post, format!("{service}/api/v3/user/login"))
+                        .json(json!({
+                            "username_or_email": identifier,
+                            "password": password,
+                        })),
+                )
+                .await
+                .map_err(|e| ProviderError::Retryable {
+                    provider: "lemmy",
+                    message: e.to_string(),
+                    raw_body: String::new(),
+                })?;
         if resp.status >= 400 {
             return Err(self.classify_error(resp.status, &resp.text(), resp.retry_after_secs()));
         }
@@ -1565,7 +1591,10 @@ impl SocialProvider for LemmyProvider {
         let community_id = post
             .settings
             .get("community_id")
-            .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+            .and_then(|v| {
+                v.as_i64()
+                    .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+            })
             .ok_or_else(|| ProviderError::Fatal {
                 provider: "lemmy",
                 message: "Lemmy requires a numeric community_id in settings.".into(),
@@ -1644,11 +1673,13 @@ impl SocialProvider for LemmyProvider {
             "lemmy",
             ctx.instance_url.as_deref().unwrap_or(DEFAULT_LEMMY_URL),
         )?;
-        let post_id = parent_post_id.parse::<i64>().map_err(|_| ProviderError::Fatal {
-            provider: "lemmy",
-            message: format!("Invalid Lemmy numeric post_id: {parent_post_id}"),
-            raw_body: String::new(),
-        })?;
+        let post_id = parent_post_id
+            .parse::<i64>()
+            .map_err(|_| ProviderError::Fatal {
+                provider: "lemmy",
+                message: format!("Invalid Lemmy numeric post_id: {parent_post_id}"),
+                raw_body: String::new(),
+            })?;
         let mut body = json!({
             "post_id": post_id,
             "content": comment.message,
@@ -1713,7 +1744,10 @@ impl SocialProvider for LemmyProvider {
             return Err(self.classify_error(resp.status, &resp.text(), resp.retry_after_secs()));
         }
         let val = resp.json().unwrap_or_default();
-        let counts = val.pointer("/post_view/counts").cloned().unwrap_or_default();
+        let counts = val
+            .pointer("/post_view/counts")
+            .cloned()
+            .unwrap_or_default();
         let today = chrono::DateTime::from_timestamp(rt.now_unix, 0)
             .map(|dt| dt.format("%Y-%m-%d").to_string())
             .unwrap_or_else(|| "1970-01-01".to_string());
@@ -1770,7 +1804,12 @@ mod tests {
         async fn size_bytes(&self, _i: &MediaItem) -> Result<u64, ProviderError> {
             Ok(0)
         }
-        async fn read_range(&self, _i: &MediaItem, _s: u64, _e: u64) -> Result<Vec<u8>, ProviderError> {
+        async fn read_range(
+            &self,
+            _i: &MediaItem,
+            _s: u64,
+            _e: u64,
+        ) -> Result<Vec<u8>, ProviderError> {
             Ok(vec![])
         }
         async fn read_all_capped(&self, _i: &MediaItem, _m: u64) -> Result<Vec<u8>, ProviderError> {

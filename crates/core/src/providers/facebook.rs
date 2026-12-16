@@ -629,16 +629,19 @@ impl SocialProvider for FacebookProvider {
                     body["title"] = json!(title);
                 }
             }
-            let vid_url = format!(
-                "{GRAPH_BASE}/{page_id}/videos?access_token={tok}&fields=id,permalink_url"
-            );
+            let vid_url =
+                format!("{GRAPH_BASE}/{page_id}/videos?access_token={tok}&fields=id,permalink_url");
             let resp = rt
                 .http
                 .send(HttpRequest::new(HttpMethod::Post, vid_url).json(body))
                 .await
                 .map_err(map_net_err)?;
             if resp.status >= 400 {
-                return Err(self.classify_error(resp.status, &resp.text(), resp.retry_after_secs()));
+                return Err(self.classify_error(
+                    resp.status,
+                    &resp.text(),
+                    resp.retry_after_secs(),
+                ));
             }
             let val = resp.json().map_err(|e| ProviderError::Fatal {
                 provider: PROVIDER_ID,
@@ -884,9 +887,8 @@ impl SocialProvider for FacebookProvider {
             let public_url = rt.media.public_https_url(first_img)?;
             body["attachment_url"] = json!(public_url);
         }
-        let url = format!(
-            "{GRAPH_BASE}/{target_id}/comments?access_token={tok}&fields=id,permalink_url"
-        );
+        let url =
+            format!("{GRAPH_BASE}/{target_id}/comments?access_token={tok}&fields=id,permalink_url");
         let resp = rt
             .http
             .send(HttpRequest::new(HttpMethod::Post, url).json(body))

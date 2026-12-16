@@ -257,7 +257,11 @@ impl SocialProvider for DevToProvider {
                 article["tags"] = json!(clean);
             }
         }
-        if let Some(org_id) = post.settings.get("organization_id").and_then(|v| v.as_i64()) {
+        if let Some(org_id) = post
+            .settings
+            .get("organization_id")
+            .and_then(|v| v.as_i64())
+        {
             article["organization_id"] = json!(org_id);
         }
         if let Some(canon) = post
@@ -340,39 +344,60 @@ impl SocialProvider for DevToProvider {
             .map(|dt| dt.format("%Y-%m-%d").to_string())
             .unwrap_or_else(|| "1970-01-01".to_string());
 
-        let views = val.pointer("/page_views/total").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        let reactions_total = val.pointer("/reactions/total").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let views = val
+            .pointer("/page_views/total")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+        let reactions_total = val
+            .pointer("/reactions/total")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
         let readinglist = val
             .pointer("/reactions/readinglist")
             .and_then(|v| v.as_f64())
             .unwrap_or(0.0);
         let likes = (reactions_total - readinglist).max(0.0);
-        let comments = val.pointer("/comments/total").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let comments = val
+            .pointer("/comments/total")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
 
         Ok(vec![
             AnalyticsSeries {
                 label: "Page Views".into(),
                 metric_key: "page_views".into(),
                 total: views,
-                points: vec![AnalyticsPoint { date: today.clone(), value: views }],
+                points: vec![AnalyticsPoint {
+                    date: today.clone(),
+                    value: views,
+                }],
             },
             AnalyticsSeries {
                 label: "Likes".into(),
                 metric_key: "likes".into(),
                 total: likes,
-                points: vec![AnalyticsPoint { date: today.clone(), value: likes }],
+                points: vec![AnalyticsPoint {
+                    date: today.clone(),
+                    value: likes,
+                }],
             },
             AnalyticsSeries {
                 label: "Bookmarks".into(),
                 metric_key: "bookmarks".into(),
                 total: readinglist,
-                points: vec![AnalyticsPoint { date: today.clone(), value: readinglist }],
+                points: vec![AnalyticsPoint {
+                    date: today.clone(),
+                    value: readinglist,
+                }],
             },
             AnalyticsSeries {
                 label: "Comments".into(),
                 metric_key: "comments".into(),
                 total: comments,
-                points: vec![AnalyticsPoint { date: today, value: comments }],
+                points: vec![AnalyticsPoint {
+                    date: today,
+                    value: comments,
+                }],
             },
         ])
     }
@@ -561,7 +586,11 @@ impl SocialProvider for HashnodeProvider {
             })?;
         let val = check_graphql_errors(self, resp.status, &resp.text(), resp.retry_after_secs())?;
         let me = val.pointer("/data/me").unwrap_or(&val);
-        let id = me.get("id").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let id = me
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
         let username = me
             .get("username")
             .and_then(|v| v.as_str())
@@ -916,7 +945,9 @@ impl SocialProvider for MediumProvider {
         }
         ProviderError::Fatal {
             provider: "medium",
-            message: format!("Medium API error (HTTP {status} — API is deprecated/restricted): {body}"),
+            message: format!(
+                "Medium API error (HTTP {status} — API is deprecated/restricted): {body}"
+            ),
             raw_body: body.to_string(),
         }
     }
@@ -961,7 +992,11 @@ impl SocialProvider for MediumProvider {
         }
         let val = resp.json().unwrap_or_default();
         let data = val.get("data").unwrap_or(&val);
-        let id = data.get("id").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let id = data
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
         let username = data
             .get("username")
             .and_then(|v| v.as_str())
@@ -1363,10 +1398,7 @@ impl SocialProvider for WordPressProvider {
         ctx: &IntegrationContext,
         post: &PostInput,
     ) -> Result<PublishOutcome, ProviderError> {
-        let domain = validate_instance_url(
-            "wordpress",
-            ctx.instance_url.as_deref().unwrap_or(""),
-        )?;
+        let domain = validate_instance_url("wordpress", ctx.instance_url.as_deref().unwrap_or(""))?;
         let auth_header = format!("Basic {}", ctx.access_token);
 
         // Optional featured image upload -> /wp-json/wp/v2/media
@@ -1406,14 +1438,21 @@ impl SocialProvider for WordPressProvider {
                     m_resp.retry_after_secs(),
                 ));
             }
-            featured_media_id = m_resp.json().ok().and_then(|v| v.get("id").and_then(|x| x.as_i64()));
+            featured_media_id = m_resp
+                .json()
+                .ok()
+                .and_then(|v| v.get("id").and_then(|x| x.as_i64()));
         }
 
         let rest_base = post
             .settings
             .get("post_type")
             .and_then(|v| v.as_str())
-            .filter(|s| !s.trim().is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+            .filter(|s| {
+                !s.trim().is_empty()
+                    && s.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            })
             .unwrap_or("posts");
         let title = post
             .title

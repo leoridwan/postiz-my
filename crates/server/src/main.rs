@@ -70,9 +70,7 @@ fn resolve_master_key(environment: &str) -> [u8; 32] {
                     eprintln!("FATAL: Invalid MASTER_KEY in production: {e}");
                     std::process::exit(1);
                 }
-                tracing::warn!(
-                    "Invalid MASTER_KEY ({e}); generating ephemeral development key"
-                );
+                tracing::warn!("Invalid MASTER_KEY ({e}); generating ephemeral development key");
                 generate_master_key().expect("CSPRNG failure")
             }
         },
@@ -141,7 +139,10 @@ fn apply_spa_security_headers(mut resp: ApiResponse, is_html: bool, app_url: &st
         .set_header("x-content-type-options", "nosniff")
         .set_header("x-frame-options", "DENY")
         .set_header("referrer-policy", "strict-origin-when-cross-origin")
-        .set_header("permissions-policy", "camera=(), microphone=(), geolocation=()");
+        .set_header(
+            "permissions-policy",
+            "camera=(), microphone=(), geolocation=()",
+        );
     if is_html {
         resp = resp.set_header(
             "content-security-policy",
@@ -461,12 +462,7 @@ mod security_regression_tests {
             Ok(self.0.lock().unwrap().get(key).cloned())
         }
         async fn head_size(&self, key: &str) -> Result<Option<u64>, postiz_core::ports::AppError> {
-            Ok(self
-                .0
-                .lock()
-                .unwrap()
-                .get(key)
-                .map(|(_, b)| b.len() as u64))
+            Ok(self.0.lock().unwrap().get(key).map(|(_, b)| b.len() as u64))
         }
         async fn get_range(
             &self,
@@ -492,7 +488,10 @@ mod security_regression_tests {
     struct DummyHttp;
     #[async_trait]
     impl HttpClient for DummyHttp {
-        async fn send(&self, _req: HttpRequest) -> Result<HttpResponse, postiz_core::ports::AppError> {
+        async fn send(
+            &self,
+            _req: HttpRequest,
+        ) -> Result<HttpResponse, postiz_core::ports::AppError> {
             Ok(HttpResponse {
                 status: 200,
                 headers: HashMap::new(),
@@ -581,7 +580,9 @@ mod security_regression_tests {
             "POST",
             "/api/v1/auth/register",
             None,
-            Some(json!({ "email": "alice@org-a.test", "password": "password123", "name": "Alice" })),
+            Some(
+                json!({ "email": "alice@org-a.test", "password": "password123", "name": "Alice" }),
+            ),
         )
         .await;
         assert_eq!(st, 201);
@@ -692,8 +693,16 @@ mod security_regression_tests {
         )
         .await;
         assert_eq!(st, 302);
-        let loc = hdrs.iter().find(|(k, _)| k == "location").unwrap().1.as_str();
-        assert_eq!(loc, "https://app.example.com/integrations/callback/x?code=abc&state=xyz");
+        let loc = hdrs
+            .iter()
+            .find(|(k, _)| k == "location")
+            .unwrap()
+            .1
+            .as_str();
+        assert_eq!(
+            loc,
+            "https://app.example.com/integrations/callback/x?code=abc&state=xyz"
+        );
 
         // H-1: OAuth2 connect without state or with forged state must be rejected
         let (st, _, _) = call_api(
@@ -726,7 +735,8 @@ mod security_regression_tests {
         .await;
         assert_eq!(st, 201);
         assert!(sl_create["link"]["code"].is_string());
-        let (st, sl_list, _) = call_api(&svc, "GET", "/api/v1/short-links", Some(&tok_a), None).await;
+        let (st, sl_list, _) =
+            call_api(&svc, "GET", "/api/v1/short-links", Some(&tok_a), None).await;
         assert_eq!(st, 200);
         assert_eq!(sl_list["links"].as_array().unwrap().len(), 1);
 
@@ -845,10 +855,10 @@ mod security_regression_tests {
             .await
             .unwrap()
             .unwrap();
-        let pwh = postiz_core::crypto::sha256_hex(
-            user_row.get_str("password_hash").unwrap().as_bytes(),
-        )[..16]
-            .to_string();
+        let pwh =
+            postiz_core::crypto::sha256_hex(user_row.get_str("password_hash").unwrap().as_bytes())
+                [..16]
+                .to_string();
         let reset_tok = postiz_core::crypto::sign_token(
             &svc.config.master_key,
             postiz_core::crypto::DOMAIN_PASSWORD_RESET,
@@ -917,7 +927,9 @@ mod security_regression_tests {
             "POST",
             "/api/v1/auth/register",
             None,
-            Some(json!({ "email": "carol@org-c.test", "password": "password123", "name": "Carol" })),
+            Some(
+                json!({ "email": "carol@org-c.test", "password": "password123", "name": "Carol" }),
+            ),
         )
         .await;
         let tok_c = reg_c["token"].as_str().unwrap().to_string();

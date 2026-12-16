@@ -161,13 +161,10 @@ async fn publish_status(
     payload: Value,
     idempotency_key: &str,
 ) -> Result<PublishOutcome, ProviderError> {
-    let req = HttpRequest::new(
-        HttpMethod::Post,
-        format!("{instance_base}/api/v1/statuses"),
-    )
-    .bearer(&ctx.access_token)
-    .header("Idempotency-Key", idempotency_key)
-    .json(payload);
+    let req = HttpRequest::new(HttpMethod::Post, format!("{instance_base}/api/v1/statuses"))
+        .bearer(&ctx.access_token)
+        .header("Idempotency-Key", idempotency_key)
+        .json(payload);
     let resp = rt
         .http
         .send(req)
@@ -262,7 +259,11 @@ async fn initiate_mastodon_status(
         };
 
         if resp.status >= 400 {
-            return Err(provider.classify_error(resp.status, &resp.text(), resp.retry_after_secs()));
+            return Err(provider.classify_error(
+                resp.status,
+                &resp.text(),
+                resp.retry_after_secs(),
+            ));
         }
         let val = resp.json().unwrap_or_default();
         let mid = val
@@ -404,11 +405,7 @@ impl SocialProvider for MastodonProvider {
         comments: &[PostInput],
     ) -> Result<(), Vec<ValidationIssue>> {
         let mut caps = self.capabilities();
-        if let Some(limit) = post
-            .settings
-            .get("max_characters")
-            .and_then(|v| v.as_u64())
-        {
+        if let Some(limit) = post.settings.get("max_characters").and_then(|v| v.as_u64()) {
             caps.max_chars_text = limit as usize;
             caps.max_chars_with_media = limit as usize;
         }
@@ -434,7 +431,11 @@ impl SocialProvider for MastodonProvider {
     ) -> ProviderError {
         let message = serde_json::from_str::<Value>(body)
             .ok()
-            .and_then(|v| v.get("error").and_then(|s| s.as_str()).map(|s| s.to_string()))
+            .and_then(|v| {
+                v.get("error")
+                    .and_then(|s| s.as_str())
+                    .map(|s| s.to_string())
+            })
             .unwrap_or_else(|| format!("Mastodon API error (HTTP {status})"));
 
         if status == 401 || body.contains("Your login is currently disabled") {
@@ -524,22 +525,21 @@ impl SocialProvider for MastodonProvider {
                 raw_body: String::new(),
             })?;
 
-        let tok_resp = rt
-            .http
-            .send(
-                HttpRequest::new(HttpMethod::Post, format!("{instance_base}/oauth/token")).form(
-                    vec![
-                        ("client_id".into(), client_id),
-                        ("client_secret".into(), client_secret),
-                        ("code".into(), params.code),
-                        ("grant_type".into(), "authorization_code".into()),
-                        ("redirect_uri".into(), rt.config.redirect_uri.clone()),
-                        ("scope".into(), SCOPES.join(" ")),
-                    ],
-                ),
-            )
-            .await
-            .map_err(|e| map_net_err(self.id(), e))?;
+        let tok_resp =
+            rt.http
+                .send(
+                    HttpRequest::new(HttpMethod::Post, format!("{instance_base}/oauth/token"))
+                        .form(vec![
+                            ("client_id".into(), client_id),
+                            ("client_secret".into(), client_secret),
+                            ("code".into(), params.code),
+                            ("grant_type".into(), "authorization_code".into()),
+                            ("redirect_uri".into(), rt.config.redirect_uri.clone()),
+                            ("scope".into(), SCOPES.join(" ")),
+                        ]),
+                )
+                .await
+                .map_err(|e| map_net_err(self.id(), e))?;
         if tok_resp.status >= 400 {
             return Err(self.classify_error(
                 tok_resp.status,
@@ -704,14 +704,15 @@ impl SocialProvider for MastodonProvider {
                 message: "Missing instance_base in Mastodon finalize_post".into(),
                 raw_body: pending_data.to_string(),
             })?;
-        let payload = pending_data
-            .get("status_payload")
-            .cloned()
-            .ok_or_else(|| ProviderError::Fatal {
-                provider: self.id(),
-                message: "Missing status_payload in Mastodon finalize_post".into(),
-                raw_body: pending_data.to_string(),
-            })?;
+        let payload =
+            pending_data
+                .get("status_payload")
+                .cloned()
+                .ok_or_else(|| ProviderError::Fatal {
+                    provider: self.id(),
+                    message: "Missing status_payload in Mastodon finalize_post".into(),
+                    raw_body: pending_data.to_string(),
+                })?;
         let idem_key = pending_data
             .get("idempotency_key")
             .and_then(|v| v.as_str())
@@ -809,7 +810,12 @@ mod tests {
         async fn size_bytes(&self, _i: &MediaItem) -> Result<u64, ProviderError> {
             Ok(0)
         }
-        async fn read_range(&self, _i: &MediaItem, _s: u64, _e: u64) -> Result<Vec<u8>, ProviderError> {
+        async fn read_range(
+            &self,
+            _i: &MediaItem,
+            _s: u64,
+            _e: u64,
+        ) -> Result<Vec<u8>, ProviderError> {
             Ok(vec![])
         }
         async fn read_all_capped(&self, _i: &MediaItem, _m: u64) -> Result<Vec<u8>, ProviderError> {
@@ -900,7 +906,9 @@ mod tests {
         assert!(validate_instance_url("mastodon-custom", "https://[::1]/").is_err());
         assert!(validate_instance_url("mastodon-custom", "https://[fc00::1]/").is_err());
         assert!(validate_instance_url("mastodon-custom", "https://[fe80::1]/").is_err());
-        assert!(validate_instance_url("mastodon-custom", "https://[::ffff:169.254.169.254]/").is_err());
+        assert!(
+            validate_instance_url("mastodon-custom", "https://[::ffff:169.254.169.254]/").is_err()
+        );
         assert!(validate_instance_url("mastodon-custom", "https://100.64.0.1/").is_err());
         assert!(validate_instance_url("mastodon-custom", "https://0.0.0.0/").is_err());
         assert!(validate_instance_url("mastodon-custom", "https://localhost./").is_err());

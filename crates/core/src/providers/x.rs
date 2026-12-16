@@ -73,13 +73,16 @@ async fn upload_media_v2_chunked(
     }
 
     // 1. Initialize
-    let init_req = HttpRequest::new(HttpMethod::Post, format!("{API_BASE}/media/upload/initialize"))
-        .bearer(&ctx.access_token)
-        .json(json!({
-            "media_type": item.mime_type,
-            "total_bytes": total_bytes,
-            "media_category": media_category_for(item),
-        }));
+    let init_req = HttpRequest::new(
+        HttpMethod::Post,
+        format!("{API_BASE}/media/upload/initialize"),
+    )
+    .bearer(&ctx.access_token)
+    .json(json!({
+        "media_type": item.mime_type,
+        "total_bytes": total_bytes,
+        "media_category": media_category_for(item),
+    }));
     let init_resp = rt.http.send(init_req).await.map_err(map_net_err)?;
     if init_resp.status >= 400 {
         return Err(provider.classify_error(
@@ -181,11 +184,7 @@ async fn upload_media_v2_chunked(
     Ok((media_id, false, 0))
 }
 
-fn build_tweet_payload(
-    post: &PostInput,
-    media_ids: &[String],
-    reply_to: Option<&str>,
-) -> Value {
+fn build_tweet_payload(post: &PostInput, media_ids: &[String], reply_to: Option<&str>) -> Value {
     let mut body = json!({ "text": post.message });
 
     if !media_ids.is_empty() {
@@ -408,10 +407,7 @@ impl SocialProvider for XProvider {
             };
         }
 
-        if status == 429
-            || lower.contains("too many requests")
-            || lower.contains("usage-capped")
-        {
+        if status == 429 || lower.contains("too many requests") || lower.contains("usage-capped") {
             return ProviderError::RateLimited {
                 provider: PROVIDER_ID,
                 message,
@@ -468,15 +464,14 @@ impl SocialProvider for XProvider {
             message: "Missing PKCE code_verifier for X OAuth 2.0".into(),
             raw_body: String::new(),
         })?;
-        let mut req = HttpRequest::new(HttpMethod::Post, format!("{API_BASE}/oauth2/token")).form(
-            vec![
+        let mut req =
+            HttpRequest::new(HttpMethod::Post, format!("{API_BASE}/oauth2/token")).form(vec![
                 ("grant_type".into(), "authorization_code".into()),
                 ("code".into(), params.code),
                 ("redirect_uri".into(), rt.config.redirect_uri.clone()),
                 ("client_id".into(), rt.config.client_id.clone()),
                 ("code_verifier".into(), verifier),
-            ],
-        );
+            ]);
         if let Some(secret) = rt.config.client_secret.as_deref() {
             if !secret.is_empty() {
                 req = req.header(
@@ -507,7 +502,10 @@ impl SocialProvider for XProvider {
             .get("refresh_token")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
-        let expires_in = tok.get("expires_in").and_then(|v| v.as_i64()).or(Some(7200));
+        let expires_in = tok
+            .get("expires_in")
+            .and_then(|v| v.as_i64())
+            .or(Some(7200));
         let granted_scopes = tok
             .get("scope")
             .and_then(|v| v.as_str())
@@ -577,13 +575,12 @@ impl SocialProvider for XProvider {
         refresh_token: &str,
         ctx: Option<&IntegrationContext>,
     ) -> Result<AuthTokenDetails, ProviderError> {
-        let mut req = HttpRequest::new(HttpMethod::Post, format!("{API_BASE}/oauth2/token")).form(
-            vec![
+        let mut req =
+            HttpRequest::new(HttpMethod::Post, format!("{API_BASE}/oauth2/token")).form(vec![
                 ("grant_type".into(), "refresh_token".into()),
                 ("refresh_token".into(), refresh_token.to_string()),
                 ("client_id".into(), rt.config.client_id.clone()),
-            ],
-        );
+            ]);
         if let Some(secret) = rt.config.client_secret.as_deref() {
             if !secret.is_empty() {
                 req = req.header(
@@ -615,7 +612,10 @@ impl SocialProvider for XProvider {
             .and_then(|v| v.as_str())
             .map(|s| s.to_string())
             .or_else(|| Some(refresh_token.to_string()));
-        let expires_in = tok.get("expires_in").and_then(|v| v.as_i64()).or(Some(7200));
+        let expires_in = tok
+            .get("expires_in")
+            .and_then(|v| v.as_i64())
+            .or(Some(7200));
 
         Ok(AuthTokenDetails {
             account_id: ctx.map(|c| c.account_id.clone()).unwrap_or_default(),
@@ -706,7 +706,10 @@ impl SocialProvider for XProvider {
                 .pointer("/data/processing_info")
                 .or_else(|| val.get("processing_info"));
             if let Some(pi) = info {
-                let state = pi.get("state").and_then(|v| v.as_str()).unwrap_or("succeeded");
+                let state = pi
+                    .get("state")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("succeeded");
                 match state {
                     "succeeded" => {}
                     "failed" => {
@@ -748,14 +751,15 @@ impl SocialProvider for XProvider {
         ctx: &IntegrationContext,
         pending_data: &Value,
     ) -> Result<PublishOutcome, ProviderError> {
-        let payload = pending_data
-            .get("tweet_payload")
-            .cloned()
-            .ok_or_else(|| ProviderError::Fatal {
-                provider: PROVIDER_ID,
-                message: "Missing tweet_payload in X finalize_post".into(),
-                raw_body: pending_data.to_string(),
-            })?;
+        let payload =
+            pending_data
+                .get("tweet_payload")
+                .cloned()
+                .ok_or_else(|| ProviderError::Fatal {
+                    provider: PROVIDER_ID,
+                    message: "Missing tweet_payload in X finalize_post".into(),
+                    raw_body: pending_data.to_string(),
+                })?;
         publish_tweet_payload(self, rt, ctx, payload).await
     }
 
@@ -849,7 +853,11 @@ impl SocialProvider for XProvider {
                 if let Some(pm) = t.get("public_metrics") {
                     for (k, _) in metrics {
                         let v = pm.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0);
-                        *buckets.get_mut(k).unwrap().entry(day.clone()).or_insert(0.0) += v;
+                        *buckets
+                            .get_mut(k)
+                            .unwrap()
+                            .entry(day.clone())
+                            .or_insert(0.0) += v;
                     }
                 }
             }
@@ -892,7 +900,10 @@ impl SocialProvider for XProvider {
         let today = chrono::DateTime::from_timestamp(rt.now_unix, 0)
             .map(|dt| dt.format("%Y-%m-%d").to_string())
             .unwrap_or_else(|| "1970-01-01".to_string());
-        let pm = val.pointer("/data/public_metrics").cloned().unwrap_or_default();
+        let pm = val
+            .pointer("/data/public_metrics")
+            .cloned()
+            .unwrap_or_default();
         let metrics = [
             ("impression_count", "Impressions"),
             ("like_count", "Likes"),

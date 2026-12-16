@@ -66,8 +66,8 @@ pub async fn serve_media_file(
         .to_ascii_lowercase();
 
     let (serve_ct, force_attachment) = match normalized_ct.as_str() {
-        "image/jpeg" | "image/png" | "image/gif" | "image/webp" | "image/avif"
-        | "video/mp4" | "video/quicktime" | "video/webm" => (normalized_ct.as_str(), false),
+        "image/jpeg" | "image/png" | "image/gif" | "image/webp" | "image/avif" | "video/mp4"
+        | "video/quicktime" | "video/webm" => (normalized_ct.as_str(), false),
         "application/pdf" => ("application/pdf", true),
         _ => ("application/octet-stream", true),
     };
@@ -93,7 +93,10 @@ fn infer_media_type(mime: &str) -> &'static str {
 
 /// Strictly validate uploaded/imported media MIME type and filename extension against
 /// a safe allowlist to prevent same-origin stored XSS (`text/html`, `image/svg+xml`, JS, etc.).
-pub fn validate_media_type(filename: &str, raw_mime: &str) -> Result<(&'static str, &'static str), AppError> {
+pub fn validate_media_type(
+    filename: &str,
+    raw_mime: &str,
+) -> Result<(&'static str, &'static str), AppError> {
     let lower_ext = filename
         .rsplit_once('.')
         .map(|(_, e)| e.trim().to_ascii_lowercase());
@@ -102,8 +105,23 @@ pub fn validate_media_type(filename: &str, raw_mime: &str) -> Result<(&'static s
     if let Some(ref ext) = lower_ext {
         if matches!(
             ext.as_str(),
-            "html" | "htm" | "xhtml" | "svg" | "svgz" | "xml" | "js" | "mjs" | "cjs"
-                | "css" | "php" | "shtml" | "swf" | "exe" | "sh" | "bat" | "cmd"
+            "html"
+                | "htm"
+                | "xhtml"
+                | "svg"
+                | "svgz"
+                | "xml"
+                | "js"
+                | "mjs"
+                | "cjs"
+                | "css"
+                | "php"
+                | "shtml"
+                | "swf"
+                | "exe"
+                | "sh"
+                | "bat"
+                | "cmd"
         ) {
             return Err(AppError::BadRequest(format!(
                 "Disallowed file extension '.{ext}'; only raster images, videos, and PDFs are permitted"
@@ -163,7 +181,9 @@ async fn verify_folder_in_org(
                 )
                 .await?;
             if exists.is_none() {
-                return Err(AppError::NotFound("Media folder not found in workspace".into()));
+                return Err(AppError::NotFound(
+                    "Media folder not found in workspace".into(),
+                ));
             }
         }
     }
@@ -175,7 +195,12 @@ pub async fn list_media(
     ctx: &AuthContext,
     req: &ApiRequest,
 ) -> Result<ApiResponse, AppError> {
-    let page: i64 = req.query.get("page").and_then(|s| s.parse().ok()).unwrap_or(1).max(1);
+    let page: i64 = req
+        .query
+        .get("page")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1)
+        .max(1);
     let limit: i64 = req
         .query
         .get("limit")
@@ -184,9 +209,11 @@ pub async fn list_media(
         .clamp(1, 200);
     let offset = (page - 1) * limit;
 
-    let mut sql = String::from("SELECT * FROM media WHERE organization_id = ? AND deleted_at IS NULL");
-    let mut count_sql =
-        String::from("SELECT COUNT(*) AS cnt FROM media WHERE organization_id = ? AND deleted_at IS NULL");
+    let mut sql =
+        String::from("SELECT * FROM media WHERE organization_id = ? AND deleted_at IS NULL");
+    let mut count_sql = String::from(
+        "SELECT COUNT(*) AS cnt FROM media WHERE organization_id = ? AND deleted_at IS NULL",
+    );
     let mut params: Vec<DbValue> = vec![DbValue::from(ctx.org_id.clone())];
 
     if let Some(folder_id) = req.query.get("folder_id").filter(|s| !s.is_empty()) {
@@ -262,10 +289,15 @@ async fn upload_media(
     req: &ApiRequest,
 ) -> Result<ApiResponse, AppError> {
     if !ctx.role.can_edit_posts() {
-        return Err(AppError::Forbidden("Insufficient permissions to upload media".into()));
+        return Err(AppError::Forbidden(
+            "Insufficient permissions to upload media".into(),
+        ));
     }
 
-    let content_type = req.header("content-type").unwrap_or("").to_ascii_lowercase();
+    let content_type = req
+        .header("content-type")
+        .unwrap_or("")
+        .to_ascii_lowercase();
 
     let (filename, mime_type, bytes, folder_id, alt_text, tags) =
         if content_type.starts_with("multipart/form-data") {
@@ -292,14 +324,7 @@ async fn upload_media(
         };
 
     persist_media_bytes(
-        services,
-        ctx,
-        &filename,
-        &mime_type,
-        bytes,
-        folder_id,
-        alt_text,
-        tags,
+        services, ctx, &filename, &mime_type, bytes, folder_id, alt_text, tags,
     )
     .await
 }
@@ -309,7 +334,17 @@ async fn upload_media(
 fn parse_multipart_upload(
     req: &ApiRequest,
     content_type: &str,
-) -> Result<(String, String, Vec<u8>, Option<String>, Option<String>, Vec<String>), AppError> {
+) -> Result<
+    (
+        String,
+        String,
+        Vec<u8>,
+        Option<String>,
+        Option<String>,
+        Vec<String>,
+    ),
+    AppError,
+> {
     let boundary = content_type
         .split(';')
         .find_map(|part| {
@@ -408,7 +443,8 @@ fn parse_multipart_upload(
         }
     }
 
-    let bytes = file_bytes.ok_or_else(|| AppError::BadRequest("No file field found in multipart upload".into()))?;
+    let bytes = file_bytes
+        .ok_or_else(|| AppError::BadRequest("No file field found in multipart upload".into()))?;
     Ok((filename, mime_type, bytes, folder_id, alt_text, tags))
 }
 
@@ -434,7 +470,10 @@ pub async fn import_media_from_url(
 
     let resp = services
         .http
-        .send(HttpRequest::new(HttpMethod::Get, parsed.as_str()).header("User-Agent", "postiz-my-media/1.0"))
+        .send(
+            HttpRequest::new(HttpMethod::Get, parsed.as_str())
+                .header("User-Agent", "postiz-my-media/1.0"),
+        )
         .await?;
 
     if resp.status >= 400 {
@@ -509,7 +548,10 @@ async fn persist_media_bytes(
         .take(200)
         .collect();
 
-    services.storage.put(&storage_key, canonical_mime, bytes).await?;
+    services
+        .storage
+        .put(&storage_key, canonical_mime, bytes)
+        .await?;
 
     services
         .db
@@ -523,7 +565,11 @@ async fn persist_media_bytes(
                 DbValue::from(ctx.org_id.clone()),
                 DbValue::from(folder_id),
                 DbValue::from(storage_key),
-                DbValue::from(if clean_name.is_empty() { "file".into() } else { clean_name }),
+                DbValue::from(if clean_name.is_empty() {
+                    "file".into()
+                } else {
+                    clean_name
+                }),
                 DbValue::from(canonical_mime),
                 DbValue::from(media_type),
                 DbValue::from(file_size),
@@ -635,7 +681,11 @@ async fn delete_media(
         .db
         .execute(
             "UPDATE media SET deleted_at = ? WHERE id = ? AND organization_id = ?",
-            &[DbValue::from(now), DbValue::from(id), DbValue::from(ctx.org_id.clone())],
+            &[
+                DbValue::from(now),
+                DbValue::from(id),
+                DbValue::from(ctx.org_id.clone()),
+            ],
         )
         .await?;
 
@@ -834,10 +884,25 @@ mod tests {
         assert!(validate_media_type("payload.xhtml", "application/octet-stream").is_err());
 
         // Accept safe raster images, videos, and PDFs
-        assert_eq!(validate_media_type("photo.jpg", "image/jpeg").unwrap(), ("image/jpeg", "jpg"));
-        assert_eq!(validate_media_type("shot.png", "image/png; charset=binary").unwrap(), ("image/png", "png"));
-        assert_eq!(validate_media_type("clip.mp4", "video/mp4").unwrap(), ("video/mp4", "mp4"));
-        assert_eq!(validate_media_type("deck.pdf", "application/pdf").unwrap(), ("application/pdf", "pdf"));
-        assert_eq!(validate_media_type("photo.webp", "application/octet-stream").unwrap(), ("image/webp", "webp"));
+        assert_eq!(
+            validate_media_type("photo.jpg", "image/jpeg").unwrap(),
+            ("image/jpeg", "jpg")
+        );
+        assert_eq!(
+            validate_media_type("shot.png", "image/png; charset=binary").unwrap(),
+            ("image/png", "png")
+        );
+        assert_eq!(
+            validate_media_type("clip.mp4", "video/mp4").unwrap(),
+            ("video/mp4", "mp4")
+        );
+        assert_eq!(
+            validate_media_type("deck.pdf", "application/pdf").unwrap(),
+            ("application/pdf", "pdf")
+        );
+        assert_eq!(
+            validate_media_type("photo.webp", "application/octet-stream").unwrap(),
+            ("image/webp", "webp")
+        );
     }
 }

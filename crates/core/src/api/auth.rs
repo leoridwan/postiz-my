@@ -34,7 +34,10 @@ pub async fn handle(
 async fn status(services: &AppServices) -> Result<ApiResponse, AppError> {
     let count_row = services
         .db
-        .query_one("SELECT COUNT(*) AS cnt FROM users WHERE deleted_at IS NULL", &[])
+        .query_one(
+            "SELECT COUNT(*) AS cnt FROM users WHERE deleted_at IS NULL",
+            &[],
+        )
         .await?;
     let has_users = count_row.and_then(|r| r.get_i64("cnt")).unwrap_or(0) > 0;
 
@@ -76,7 +79,9 @@ async fn register(services: &AppServices, req: &ApiRequest) -> Result<ApiRespons
     let body: RegisterReq = req.json()?;
     let email = body.email.trim().to_ascii_lowercase();
     if !email.contains('@') || email.len() < 5 || email.len() > 254 {
-        return Err(AppError::BadRequest("Please provide a valid email address".into()));
+        return Err(AppError::BadRequest(
+            "Please provide a valid email address".into(),
+        ));
     }
     if body.password.len() < 8 {
         return Err(AppError::BadRequest(
@@ -89,7 +94,10 @@ async fn register(services: &AppServices, req: &ApiRequest) -> Result<ApiRespons
 
     let user_count = services
         .db
-        .query_one("SELECT COUNT(*) AS cnt FROM users WHERE deleted_at IS NULL", &[])
+        .query_one(
+            "SELECT COUNT(*) AS cnt FROM users WHERE deleted_at IS NULL",
+            &[],
+        )
         .await?
         .and_then(|r| r.get_i64("cnt"))
         .unwrap_or(0);
@@ -103,7 +111,10 @@ async fn register(services: &AppServices, req: &ApiRequest) -> Result<ApiRespons
 
     let exists = services
         .db
-        .query_one("SELECT id FROM users WHERE email = ?", &[DbValue::from(email.clone())])
+        .query_one(
+            "SELECT id FROM users WHERE email = ?",
+            &[DbValue::from(email.clone())],
+        )
         .await?;
     if exists.is_some() {
         return Err(AppError::Conflict(
@@ -184,7 +195,10 @@ async fn register(services: &AppServices, req: &ApiRequest) -> Result<ApiRespons
 
     let user_row = services
         .db
-        .query_one("SELECT * FROM users WHERE id = ?", &[DbValue::from(user_id.clone())])
+        .query_one(
+            "SELECT * FROM users WHERE id = ?",
+            &[DbValue::from(user_id.clone())],
+        )
         .await?
         .ok_or_else(|| AppError::Internal("Failed to load created user".into()))?;
     let org_row = services

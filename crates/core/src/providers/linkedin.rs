@@ -577,8 +577,7 @@ async fn shared_post(
     } else if images.len() >= 2 {
         let mut multi = Vec::with_capacity(images.len());
         for img in images {
-            let img_urn =
-                upload_single_image_or_doc(provider, rt, ctx, &owner, img, false).await?;
+            let img_urn = upload_single_image_or_doc(provider, rt, ctx, &owner, img, false).await?;
             let mut entry = json!({ "id": img_urn });
             if let Some(alt) = &img.alt_text {
                 if !alt.is_empty() {
@@ -648,14 +647,15 @@ async fn shared_finalize_post(
     ctx: &IntegrationContext,
     pending_data: &Value,
 ) -> Result<PublishOutcome, ProviderError> {
-    let payload = pending_data
-        .get("post_payload")
-        .cloned()
-        .ok_or_else(|| ProviderError::Fatal {
-            provider,
-            message: "Missing post_payload in LinkedIn finalize_post".into(),
-            raw_body: pending_data.to_string(),
-        })?;
+    let payload =
+        pending_data
+            .get("post_payload")
+            .cloned()
+            .ok_or_else(|| ProviderError::Fatal {
+                provider,
+                message: "Missing post_payload in LinkedIn finalize_post".into(),
+                raw_body: pending_data.to_string(),
+            })?;
     publish_rest_post(provider, rt, ctx, payload).await
 }
 
@@ -1048,11 +1048,7 @@ impl SocialProvider for LinkedInPageProvider {
                         .get("organizationalTarget")
                         .and_then(|v| v.as_str())
                         .unwrap_or("");
-                    let org_id = urn
-                        .rsplit(':')
-                        .next()
-                        .unwrap_or(urn)
-                        .to_string();
+                    let org_id = urn.rsplit(':').next().unwrap_or(urn).to_string();
                     if org_id.is_empty() {
                         continue;
                     }
@@ -1308,7 +1304,12 @@ mod tests {
         async fn size_bytes(&self, _i: &MediaItem) -> Result<u64, ProviderError> {
             Ok(0)
         }
-        async fn read_range(&self, _i: &MediaItem, _s: u64, _e: u64) -> Result<Vec<u8>, ProviderError> {
+        async fn read_range(
+            &self,
+            _i: &MediaItem,
+            _s: u64,
+            _e: u64,
+        ) -> Result<Vec<u8>, ProviderError> {
             Ok(vec![])
         }
         async fn read_all_capped(&self, _i: &MediaItem, _m: u64) -> Result<Vec<u8>, ProviderError> {
@@ -1321,7 +1322,8 @@ mod tests {
 
     #[test]
     fn little_text_escapes_reserved_chars_but_preserves_mentions() {
-        let input = "Launch with @[Acme Corp](urn:li:organization:12345)! #rust (v2.0) *fast* & @handle";
+        let input =
+            "Launch with @[Acme Corp](urn:li:organization:12345)! #rust (v2.0) *fast* & @handle";
         let escaped = escape_little_text(input);
         assert_eq!(
             escaped,
@@ -1368,7 +1370,10 @@ mod tests {
             settings: json!({}),
             idempotency_key: None,
         };
-        let out = LinkedInPersonalProvider.post(&rt, &ctx, &post).await.unwrap();
+        let out = LinkedInPersonalProvider
+            .post(&rt, &ctx, &post)
+            .await
+            .unwrap();
         match out {
             PublishOutcome::Completed {
                 post_id,

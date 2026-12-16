@@ -216,7 +216,12 @@ pub trait ObjectStorage: Send + Sync {
     async fn put(&self, key: &str, content_type: &str, bytes: Vec<u8>) -> Result<(), AppError>;
     async fn get(&self, key: &str) -> Result<Option<(String, Vec<u8>)>, AppError>;
     async fn head_size(&self, key: &str) -> Result<Option<u64>, AppError>;
-    async fn get_range(&self, key: &str, start: u64, end_inclusive: u64) -> Result<Vec<u8>, AppError>;
+    async fn get_range(
+        &self,
+        key: &str,
+        start: u64,
+        end_inclusive: u64,
+    ) -> Result<Vec<u8>, AppError>;
     async fn delete(&self, key: &str) -> Result<(), AppError>;
     fn public_url(&self, key: &str) -> String;
 }
@@ -336,7 +341,8 @@ impl HttpResponse {
     }
 
     pub fn retry_after_secs(&self) -> Option<u64> {
-        self.header("retry-after").and_then(|v| v.trim().parse().ok())
+        self.header("retry-after")
+            .and_then(|v| v.trim().parse().ok())
     }
 }
 
@@ -351,12 +357,26 @@ pub trait HttpClient: Send + Sync {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum QueueMessage {
-    PublishPost { post_id: String },
-    CheckPendingPost { post_id: String },
-    DeliverWebhook { webhook_id: String, event_type: String, payload: Value },
-    RefreshToken { integration_id: String },
-    PollAutopost { autopost_id: String },
-    CollectAnalytics { integration_id: String },
+    PublishPost {
+        post_id: String,
+    },
+    CheckPendingPost {
+        post_id: String,
+    },
+    DeliverWebhook {
+        webhook_id: String,
+        event_type: String,
+        payload: Value,
+    },
+    RefreshToken {
+        integration_id: String,
+    },
+    PollAutopost {
+        autopost_id: String,
+    },
+    CollectAnalytics {
+        integration_id: String,
+    },
 }
 
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
@@ -463,7 +483,10 @@ impl ApiResponse {
         Self {
             status,
             headers: vec![
-                ("content-type".into(), "application/json; charset=utf-8".into()),
+                (
+                    "content-type".into(),
+                    "application/json; charset=utf-8".into(),
+                ),
                 ("x-content-type-options".into(), "nosniff".into()),
             ],
             body,
@@ -511,7 +534,10 @@ impl ApiResponse {
             headers: vec![
                 ("content-type".into(), content_type.to_string()),
                 ("x-content-type-options".into(), "nosniff".into()),
-                ("cache-control".into(), "public, max-age=31536000, immutable".into()),
+                (
+                    "cache-control".into(),
+                    "public, max-age=31536000, immutable".into(),
+                ),
             ],
             body: data,
         }
@@ -526,7 +552,8 @@ impl ApiResponse {
     pub fn set_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         let name_str = name.into();
         let lower = name_str.to_ascii_lowercase();
-        self.headers.retain(|(k, _)| k.to_ascii_lowercase() != lower);
+        self.headers
+            .retain(|(k, _)| k.to_ascii_lowercase() != lower);
         self.headers.push((name_str, value.into()));
         self
     }

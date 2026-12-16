@@ -68,8 +68,7 @@ pub fn parse_master_key(raw: &str) -> Result<[u8; 32], AppError> {
 
 /// Fill a buffer with cryptographically secure random bytes.
 pub fn random_bytes(buf: &mut [u8]) -> Result<(), AppError> {
-    getrandom::getrandom(buf)
-        .map_err(|e| AppError::Internal(format!("CSPRNG failure: {e}")))
+    getrandom::getrandom(buf).map_err(|e| AppError::Internal(format!("CSPRNG failure: {e}")))
 }
 
 /// Generate a fresh random 32-byte key (for development auto-generation or tests).
@@ -111,7 +110,9 @@ pub fn decrypt_secret(key: &[u8; 32], encoded: &str) -> Result<String, AppError>
         .map_err(|_| AppError::Internal("Invalid base64 in encrypted secret".into()))?;
 
     if payload.len() < 12 + 16 {
-        return Err(AppError::Internal("Encrypted secret payload is truncated".into()));
+        return Err(AppError::Internal(
+            "Encrypted secret payload is truncated".into(),
+        ));
     }
 
     let (nonce_bytes, ciphertext) = payload.split_at(12);
@@ -120,7 +121,11 @@ pub fn decrypt_secret(key: &[u8; 32], encoded: &str) -> Result<String, AppError>
 
     let plaintext = cipher
         .decrypt(Nonce::from_slice(nonce_bytes), ciphertext)
-        .map_err(|_| AppError::Internal("Failed to decrypt secret (invalid key or tampered ciphertext)".into()))?;
+        .map_err(|_| {
+            AppError::Internal(
+                "Failed to decrypt secret (invalid key or tampered ciphertext)".into(),
+            )
+        })?;
 
     String::from_utf8(plaintext)
         .map_err(|_| AppError::Internal("Decrypted secret is not valid UTF-8".into()))
@@ -154,7 +159,7 @@ pub fn verify_password(password: &str, stored_hash: &str) -> bool {
     }
 
     let iterations: u32 = match parts[1].parse() {
-        Ok(i) if i >= 10_000 && i <= 2_000_000 => i,
+        Ok(i) if (10_000..=2_000_000).contains(&i) => i,
         _ => return false,
     };
 
@@ -178,8 +183,8 @@ pub fn verify_password(password: &str, stored_hash: &str) -> bool {
 /// (e.g., password reset or review link) can NEVER verify under another domain
 /// (e.g., session auth). Fixes GHSA-fw23-6gv6-pr5p.
 fn derive_domain_key(master_key: &[u8; 32], domain: &str) -> [u8; 32] {
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(master_key)
-        .expect("HMAC accepts any key length");
+    let mut mac =
+        <HmacSha256 as Mac>::new_from_slice(master_key).expect("HMAC accepts any key length");
     mac.update(b"postiz-my:jwt:domain:v1:");
     mac.update(domain.as_bytes());
     let result = mac.finalize().into_bytes();
@@ -214,10 +219,8 @@ pub fn sign_token(
     payload_obj.insert("iat".into(), json!(now_unix));
     payload_obj.insert("exp".into(), json!(now_unix + ttl_secs));
 
-    let header_b64 = URL_SAFE_NO_PAD.encode(
-        serde_json::to_vec(&header_json)
-            .map_err(|e| AppError::Internal(e.to_string()))?,
-    );
+    let header_b64 = URL_SAFE_NO_PAD
+        .encode(serde_json::to_vec(&header_json).map_err(|e| AppError::Internal(e.to_string()))?);
     let payload_b64 = URL_SAFE_NO_PAD.encode(
         serde_json::to_vec(&Value::Object(payload_obj))
             .map_err(|e| AppError::Internal(e.to_string()))?,
@@ -402,7 +405,10 @@ mod tests {
         let enc2 = encrypt_secret(&key, secret).unwrap();
 
         assert!(enc1.starts_with("v1:"));
-        assert_ne!(enc1, enc2, "fresh random nonces must produce distinct ciphertexts");
+        assert_ne!(
+            enc1, enc2,
+            "fresh random nonces must produce distinct ciphertexts"
+        );
         assert_eq!(decrypt_secret(&key, &enc1).unwrap(), secret);
         assert_eq!(decrypt_secret(&key, &enc2).unwrap(), secret);
 
@@ -449,9 +455,21 @@ mod tests {
     fn webhook_hmac_verification() {
         let sig = sign_webhook_payload("whsec_test_123", br#"{"event":"post.published"}"#);
         assert!(sig.starts_with("sha256="));
-        assert!(verify_hmac_hex("whsec_test_123", br#"{"event":"post.published"}"#, &sig));
-        assert!(!verify_hmac_hex("whsec_wrong", br#"{"event":"post.published"}"#, &sig));
-        assert!(!verify_hmac_hex("whsec_test_123", br#"{"event":"tampered"}"#, &sig));
+        assert!(verify_hmac_hex(
+            "whsec_test_123",
+            br#"{"event":"post.published"}"#,
+            &sig
+        ));
+        assert!(!verify_hmac_hex(
+            "whsec_wrong",
+            br#"{"event":"post.published"}"#,
+            &sig
+        ));
+        assert!(!verify_hmac_hex(
+            "whsec_test_123",
+            br#"{"event":"tampered"}"#,
+            &sig
+        ));
     }
 
     #[test]

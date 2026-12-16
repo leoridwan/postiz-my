@@ -88,8 +88,14 @@ impl ProviderError {
             ProviderError::Retryable { provider, .. } => {
                 format!("Temporary {provider} API issue — postiz-my will automatically retry with backoff.")
             }
-            ProviderError::RateLimited { retry_after_secs, provider, .. } => match retry_after_secs {
-                Some(s) => format!("{provider} rate limit reached. Automatically retrying after {s}s."),
+            ProviderError::RateLimited {
+                retry_after_secs,
+                provider,
+                ..
+            } => match retry_after_secs {
+                Some(s) => {
+                    format!("{provider} rate limit reached. Automatically retrying after {s}s.")
+                }
                 None => format!("{provider} rate limit reached. Spread posts out or retry later."),
             },
             ProviderError::RefreshNeeded { provider, .. } => {
@@ -99,7 +105,8 @@ impl ProviderError {
                 format!("{provider} requires manual reconnection (account checkpoint, revoked access, or role change).")
             }
             ProviderError::PublishedWithError { .. } => {
-                "Post was published live, but an optional follow-up step failed. Do not republish.".to_string()
+                "Post was published live, but an optional follow-up step failed. Do not republish."
+                    .to_string()
             }
             ProviderError::Fatal { message, .. } => {
                 format!("Fix post content/settings and retry: {message}")
@@ -155,7 +162,7 @@ pub struct CustomFieldSpec {
 pub struct Capabilities {
     pub identifier: &'static str,
     pub display_name: &'static str,
-    pub tier: &'static str, // "P0" | "P1"
+    pub tier: &'static str,     // "P0" | "P1"
     pub category: &'static str, // "social" | "video" | "community" | "blog" | "local"
     pub color: &'static str,
     pub auth_kind: AuthKind,
@@ -334,8 +341,17 @@ pub struct ValidationIssue {
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 pub trait MediaSource: Send + Sync {
     async fn size_bytes(&self, item: &MediaItem) -> Result<u64, ProviderError>;
-    async fn read_range(&self, item: &MediaItem, start: u64, end_inclusive: u64) -> Result<Vec<u8>, ProviderError>;
-    async fn read_all_capped(&self, item: &MediaItem, max_bytes: u64) -> Result<Vec<u8>, ProviderError>;
+    async fn read_range(
+        &self,
+        item: &MediaItem,
+        start: u64,
+        end_inclusive: u64,
+    ) -> Result<Vec<u8>, ProviderError>;
+    async fn read_all_capped(
+        &self,
+        item: &MediaItem,
+        max_bytes: u64,
+    ) -> Result<Vec<u8>, ProviderError>;
     fn public_https_url(&self, item: &MediaItem) -> Result<String, ProviderError>;
 }
 
@@ -365,7 +381,12 @@ impl<'a> MediaSource for StorageMediaSource<'a> {
         })
     }
 
-    async fn read_range(&self, item: &MediaItem, start: u64, end_inclusive: u64) -> Result<Vec<u8>, ProviderError> {
+    async fn read_range(
+        &self,
+        item: &MediaItem,
+        start: u64,
+        end_inclusive: u64,
+    ) -> Result<Vec<u8>, ProviderError> {
         if let Some(key) = &item.storage_key {
             return self
                 .storage
@@ -379,11 +400,15 @@ impl<'a> MediaSource for StorageMediaSource<'a> {
         }
         let req = crate::ports::HttpRequest::new(crate::ports::HttpMethod::Get, &item.url)
             .header("Range", format!("bytes={start}-{end_inclusive}"));
-        let resp = self.http.send(req).await.map_err(|e| ProviderError::Retryable {
-            provider: "media",
-            message: e.to_string(),
-            raw_body: String::new(),
-        })?;
+        let resp = self
+            .http
+            .send(req)
+            .await
+            .map_err(|e| ProviderError::Retryable {
+                provider: "media",
+                message: e.to_string(),
+                raw_body: String::new(),
+            })?;
         if resp.status >= 400 {
             return Err(ProviderError::Fatal {
                 provider: "media",
@@ -394,7 +419,11 @@ impl<'a> MediaSource for StorageMediaSource<'a> {
         Ok(resp.body)
     }
 
-    async fn read_all_capped(&self, item: &MediaItem, max_bytes: u64) -> Result<Vec<u8>, ProviderError> {
+    async fn read_all_capped(
+        &self,
+        item: &MediaItem,
+        max_bytes: u64,
+    ) -> Result<Vec<u8>, ProviderError> {
         if let Some(key) = &item.storage_key {
             let (_, bytes) = self
                 .storage
@@ -424,11 +453,15 @@ impl<'a> MediaSource for StorageMediaSource<'a> {
             return Ok(bytes);
         }
         let req = crate::ports::HttpRequest::new(crate::ports::HttpMethod::Get, &item.url);
-        let resp = self.http.send(req).await.map_err(|e| ProviderError::Retryable {
-            provider: "media",
-            message: e.to_string(),
-            raw_body: String::new(),
-        })?;
+        let resp = self
+            .http
+            .send(req)
+            .await
+            .map_err(|e| ProviderError::Retryable {
+                provider: "media",
+                message: e.to_string(),
+                raw_body: String::new(),
+            })?;
         if resp.status >= 400 {
             return Err(ProviderError::Fatal {
                 provider: "media",
@@ -476,11 +509,23 @@ pub struct ProviderRuntime<'a> {
 pub trait SocialProvider: Send + Sync {
     fn capabilities(&self) -> Capabilities;
 
-    fn validate_post(&self, post: &PostInput, comments: &[PostInput]) -> Result<(), Vec<ValidationIssue>>;
+    fn validate_post(
+        &self,
+        post: &PostInput,
+        comments: &[PostInput],
+    ) -> Result<(), Vec<ValidationIssue>>;
 
-    fn classify_error(&self, status: u16, body: &str, retry_after_header: Option<u64>) -> ProviderError;
+    fn classify_error(
+        &self,
+        status: u16,
+        body: &str,
+        retry_after_header: Option<u64>,
+    ) -> ProviderError;
 
-    async fn generate_auth_url(&self, rt: &ProviderRuntime<'_>) -> Result<AuthUrlResponse, ProviderError>;
+    async fn generate_auth_url(
+        &self,
+        rt: &ProviderRuntime<'_>,
+    ) -> Result<AuthUrlResponse, ProviderError>;
 
     async fn authenticate(
         &self,
@@ -496,7 +541,8 @@ pub trait SocialProvider: Send + Sync {
     ) -> Result<AuthTokenDetails, ProviderError> {
         Err(ProviderError::Fatal {
             provider: self.capabilities().identifier,
-            message: "This platform does not support programmatic token refresh; please reconnect.".into(),
+            message: "This platform does not support programmatic token refresh; please reconnect."
+                .into(),
             raw_body: String::new(),
         })
     }
@@ -606,7 +652,11 @@ pub fn validate_against_capabilities(
             message: format!(
                 "{} allows at most {limit} {} (got {text_len})",
                 caps.display_name,
-                if caps.count_chars_as_graphemes { "graphemes" } else { "characters" }
+                if caps.count_chars_as_graphemes {
+                    "graphemes"
+                } else {
+                    "characters"
+                }
             ),
         });
     }
@@ -614,7 +664,10 @@ pub fn validate_against_capabilities(
     if !has_media && !caps.supports_text_only {
         issues.push(ValidationIssue {
             field: "media".into(),
-            message: format!("{} requires at least one image or video attachment", caps.display_name),
+            message: format!(
+                "{} requires at least one image or video attachment",
+                caps.display_name
+            ),
         });
     }
 
@@ -651,14 +704,20 @@ pub fn validate_against_capabilities(
     if img_count > 0 && vid_count > 0 && !caps.supports_mixed_media {
         issues.push(ValidationIssue {
             field: "media".into(),
-            message: format!("{} does not support mixing images and videos in one post", caps.display_name),
+            message: format!(
+                "{} does not support mixing images and videos in one post",
+                caps.display_name
+            ),
         });
     }
 
     if !comments.is_empty() && !caps.supports_threads_or_comments {
         issues.push(ValidationIssue {
             field: "comments".into(),
-            message: format!("{} API does not support automated first comments or threads", caps.display_name),
+            message: format!(
+                "{} API does not support automated first comments or threads",
+                caps.display_name
+            ),
         });
     }
 
@@ -666,7 +725,10 @@ pub fn validate_against_capabilities(
         if !c.media.is_empty() && !caps.supports_media_in_comments {
             issues.push(ValidationIssue {
                 field: format!("comments[{idx}].media"),
-                message: format!("{} does not support media attachments in comments", caps.display_name),
+                message: format!(
+                    "{} does not support media attachments in comments",
+                    caps.display_name
+                ),
             });
         }
     }

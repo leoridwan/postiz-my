@@ -47,7 +47,10 @@ fn map_net_err(err: crate::ports::AppError) -> ProviderError {
     }
 }
 
-fn resolve_bot_token(rt: &ProviderRuntime<'_>, ctx: Option<&IntegrationContext>) -> Result<String, ProviderError> {
+fn resolve_bot_token(
+    rt: &ProviderRuntime<'_>,
+    ctx: Option<&IntegrationContext>,
+) -> Result<String, ProviderError> {
     if let Some(c) = ctx {
         if let Some(tok) = c
             .metadata
@@ -78,7 +81,10 @@ fn resolve_bot_token(rt: &ProviderRuntime<'_>, ctx: Option<&IntegrationContext>)
 
 fn telegram_release_url(chat_id: &str, username: &str, message_id: &str) -> String {
     let clean_user = username.trim_start_matches('@');
-    if !clean_user.is_empty() && !clean_user.starts_with('-') && !clean_user.chars().all(|c| c.is_ascii_digit()) {
+    if !clean_user.is_empty()
+        && !clean_user.starts_with('-')
+        && !clean_user.chars().all(|c| c.is_ascii_digit())
+    {
         return format!("https://t.me/{clean_user}/{message_id}");
     }
     if let Some(stripped) = chat_id.strip_prefix("-100") {
@@ -112,8 +118,11 @@ async fn send_telegram_post(
         }
         (
             "sendMessage",
-            HttpRequest::new(HttpMethod::Post, format!("{API_BASE}/bot{bot_token}/sendMessage"))
-                .json(body),
+            HttpRequest::new(
+                HttpMethod::Post,
+                format!("{API_BASE}/bot{bot_token}/sendMessage"),
+            )
+            .json(body),
         )
     } else if post.media.len() == 1 {
         let item = &post.media[0];
@@ -158,7 +167,11 @@ async fn send_telegram_post(
                     },
                     MultipartPart {
                         name: field_name.into(),
-                        filename: Some(if item.is_video() { "video.mp4".into() } else { "photo.jpg".into() }),
+                        filename: Some(if item.is_video() {
+                            "video.mp4".into()
+                        } else {
+                            "photo.jpg".into()
+                        }),
                         content_type: Some(item.mime_type.clone()),
                         data,
                     },
@@ -198,7 +211,11 @@ async fn send_telegram_post(
                 },
                 MultipartPart {
                     name: field_name.into(),
-                    filename: Some(if item.is_video() { "video.mp4".into() } else { "photo.jpg".into() }),
+                    filename: Some(if item.is_video() {
+                        "video.mp4".into()
+                    } else {
+                        "photo.jpg".into()
+                    }),
                     content_type: Some(item.mime_type.clone()),
                     data,
                 },
@@ -391,7 +408,10 @@ impl SocialProvider for TelegramProvider {
         if status == 429 || lower.contains("too many requests") {
             let retry = parsed
                 .as_ref()
-                .and_then(|v| v.pointer("/parameters/retry_after").and_then(|x| x.as_u64()))
+                .and_then(|v| {
+                    v.pointer("/parameters/retry_after")
+                        .and_then(|x| x.as_u64())
+                })
                 .or(retry_after_header)
                 .or(Some(30));
             return ProviderError::RateLimited {
@@ -439,9 +459,8 @@ impl SocialProvider for TelegramProvider {
                 }
             }
         }
-        let url = format!(
-            "https://t.me/{bot_username}?startchannel&admin=post_messages+delete_messages"
-        );
+        let url =
+            format!("https://t.me/{bot_username}?startchannel&admin=post_messages+delete_messages");
         Ok(AuthUrlResponse {
             url,
             state,
@@ -486,8 +505,11 @@ impl SocialProvider for TelegramProvider {
         let resp = rt
             .http
             .send(
-                HttpRequest::new(HttpMethod::Post, format!("{API_BASE}/bot{bot_token}/getChat"))
-                    .json(json!({ "chat_id": chat_id })),
+                HttpRequest::new(
+                    HttpMethod::Post,
+                    format!("{API_BASE}/bot{bot_token}/getChat"),
+                )
+                .json(json!({ "chat_id": chat_id })),
             )
             .await
             .map_err(map_net_err)?;
@@ -597,12 +619,20 @@ mod tests {
         assert_eq!(caps.max_chars_with_media, 1_024);
 
         // Text-only 4096 chars passes, 4097 fails
-        assert!(provider.validate_post(&sample_post(4096, false), &[]).is_ok());
-        assert!(provider.validate_post(&sample_post(4097, false), &[]).is_err());
+        assert!(provider
+            .validate_post(&sample_post(4096, false), &[])
+            .is_ok());
+        assert!(provider
+            .validate_post(&sample_post(4097, false), &[])
+            .is_err());
 
         // Media caption 1024 chars passes, 1025 fails
-        assert!(provider.validate_post(&sample_post(1024, true), &[]).is_ok());
-        let err = provider.validate_post(&sample_post(1025, true), &[]).unwrap_err();
+        assert!(provider
+            .validate_post(&sample_post(1024, true), &[])
+            .is_ok());
+        let err = provider
+            .validate_post(&sample_post(1025, true), &[])
+            .unwrap_err();
         assert!(err[0].message.contains("1024"));
     }
 }

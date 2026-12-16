@@ -64,7 +64,10 @@ fn check_reddit_json_errors(
 ) -> Result<(), ProviderError> {
     if let Some(errs) = val.pointer("/json/errors").and_then(|v| v.as_array()) {
         if let Some(first) = errs.first().and_then(|e| e.as_array()) {
-            let code = first.first().and_then(|v| v.as_str()).unwrap_or("REDDIT_ERROR");
+            let code = first
+                .first()
+                .and_then(|v| v.as_str())
+                .unwrap_or("REDDIT_ERROR");
             let msg = first.get(1).and_then(|v| v.as_str()).unwrap_or(code);
             if code == "RATELIMIT" {
                 return Err(ProviderError::RateLimited {
@@ -92,13 +95,16 @@ async fn upload_media_lease(
     let lease_resp = rt
         .http
         .send(
-            HttpRequest::new(HttpMethod::Post, format!("{OAUTH_API_BASE}/api/media/asset"))
-                .bearer(&ctx.access_token)
-                .header("User-Agent", ua)
-                .form(vec![
-                    ("filepath".into(), filename.to_string()),
-                    ("mimetype".into(), mime_type.to_string()),
-                ]),
+            HttpRequest::new(
+                HttpMethod::Post,
+                format!("{OAUTH_API_BASE}/api/media/asset"),
+            )
+            .bearer(&ctx.access_token)
+            .header("User-Agent", ua)
+            .form(vec![
+                ("filepath".into(), filename.to_string()),
+                ("mimetype".into(), mime_type.to_string()),
+            ]),
         )
         .await
         .map_err(map_net_err)?;
@@ -370,7 +376,10 @@ impl SocialProvider for RedditProvider {
             .get("refresh_token")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
-        let expires_in = tok.get("expires_in").and_then(|v| v.as_i64()).or(Some(3600));
+        let expires_in = tok
+            .get("expires_in")
+            .and_then(|v| v.as_i64())
+            .or(Some(3600));
 
         let me_resp = rt
             .http
@@ -466,7 +475,10 @@ impl SocialProvider for RedditProvider {
             picture_url: None,
             access_token,
             refresh_token: Some(refresh_token.to_string()),
-            expires_in_secs: tok.get("expires_in").and_then(|v| v.as_i64()).or(Some(3600)),
+            expires_in_secs: tok
+                .get("expires_in")
+                .and_then(|v| v.as_i64())
+                .or(Some(3600)),
             granted_scopes: SCOPES.iter().map(|s| s.to_string()).collect(),
             instance_url: None,
             metadata: json!({}),
@@ -484,7 +496,10 @@ impl SocialProvider for RedditProvider {
             .get("subreddit")
             .and_then(|v| v.as_str())
             .unwrap_or("");
-        let subreddit = raw_sr.trim().trim_start_matches("r/").trim_start_matches("/r/");
+        let subreddit = raw_sr
+            .trim()
+            .trim_start_matches("r/")
+            .trim_start_matches("/r/");
         if subreddit.is_empty() {
             return Err(ProviderError::Fatal {
                 provider: PROVIDER_ID,
@@ -519,21 +534,19 @@ impl SocialProvider for RedditProvider {
                 form.push(("kind".into(), "video".into()));
                 form.push(("url".into(), s3_url));
                 if let Some(thumb_url) = item.thumbnail_url.as_deref().filter(|s| !s.is_empty()) {
-                    if let Ok(t_resp) = rt.http.send(HttpRequest::new(HttpMethod::Get, thumb_url)).await {
+                    if let Ok(t_resp) = rt
+                        .http
+                        .send(HttpRequest::new(HttpMethod::Get, thumb_url))
+                        .await
+                    {
                         if t_resp.status < 400 {
                             let ct = t_resp
                                 .header("content-type")
                                 .unwrap_or("image/jpeg")
                                 .to_string();
-                            if let Ok(poster_s3) = upload_media_lease(
-                                self,
-                                rt,
-                                ctx,
-                                "poster.jpg",
-                                &ct,
-                                t_resp.body,
-                            )
-                            .await
+                            if let Ok(poster_s3) =
+                                upload_media_lease(self, rt, ctx, "poster.jpg", &ct, t_resp.body)
+                                    .await
                             {
                                 form.push(("video_poster_url".into(), poster_s3));
                             }

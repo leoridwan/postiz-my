@@ -100,6 +100,7 @@ async fn upload_thumbnail_if_present(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn upload_resumable_batch(
     provider: &YouTubeProvider,
     rt: &ProviderRuntime<'_>,
@@ -403,7 +404,10 @@ impl SocialProvider for YouTubeProvider {
             .get("refresh_token")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
-        let expires_in = tok.get("expires_in").and_then(|v| v.as_i64()).or(Some(3600));
+        let expires_in = tok
+            .get("expires_in")
+            .and_then(|v| v.as_i64())
+            .or(Some(3600));
 
         // Fetch primary channel info (or fallback to Google userinfo)
         let ch_url = format!("{DATA_API_BASE}/channels?part=snippet&mine=true");
@@ -511,7 +515,10 @@ impl SocialProvider for YouTubeProvider {
             picture_url: None,
             access_token,
             refresh_token: Some(refresh_token.to_string()),
-            expires_in_secs: tok.get("expires_in").and_then(|v| v.as_i64()).or(Some(3600)),
+            expires_in_secs: tok
+                .get("expires_in")
+                .and_then(|v| v.as_i64())
+                .or(Some(3600)),
             granted_scopes: SCOPES.iter().map(|s| s.to_string()).collect(),
             instance_url: None,
             metadata: json!({}),
@@ -523,7 +530,8 @@ impl SocialProvider for YouTubeProvider {
         rt: &ProviderRuntime<'_>,
         ctx: &IntegrationContext,
     ) -> Result<Vec<TargetOption>, ProviderError> {
-        let url = format!("{DATA_API_BASE}/channels?part=snippet,contentDetails,statistics&mine=true");
+        let url =
+            format!("{DATA_API_BASE}/channels?part=snippet,contentDetails,statistics&mine=true");
         let resp = rt
             .http
             .send(HttpRequest::new(HttpMethod::Get, url).bearer(&ctx.access_token))
@@ -573,15 +581,15 @@ impl SocialProvider for YouTubeProvider {
         ctx: &IntegrationContext,
         post: &PostInput,
     ) -> Result<PublishOutcome, ProviderError> {
-        let video = post
-            .media
-            .iter()
-            .find(|m| m.is_video())
-            .ok_or_else(|| ProviderError::Fatal {
-                provider: PROVIDER_ID,
-                message: "YouTube requires a video file.".into(),
-                raw_body: String::new(),
-            })?;
+        let video =
+            post.media
+                .iter()
+                .find(|m| m.is_video())
+                .ok_or_else(|| ProviderError::Fatal {
+                    provider: PROVIDER_ID,
+                    message: "YouTube requires a video file.".into(),
+                    raw_body: String::new(),
+                })?;
         let total_bytes = rt.media.size_bytes(video).await?;
         let title = post
             .title
@@ -715,14 +723,13 @@ impl SocialProvider for YouTubeProvider {
             .get("total_bytes")
             .and_then(|v| v.as_u64())
             .unwrap_or(0);
-        let video: MediaItem = serde_json::from_value(
-            pending_data.get("video").cloned().unwrap_or(Value::Null),
-        )
-        .map_err(|e| ProviderError::Fatal {
-            provider: PROVIDER_ID,
-            message: format!("Invalid video metadata in pending_data: {e}"),
-            raw_body: pending_data.to_string(),
-        })?;
+        let video: MediaItem =
+            serde_json::from_value(pending_data.get("video").cloned().unwrap_or(Value::Null))
+                .map_err(|e| ProviderError::Fatal {
+                    provider: PROVIDER_ID,
+                    message: format!("Invalid video metadata in pending_data: {e}"),
+                    raw_body: pending_data.to_string(),
+                })?;
         let thumb_url = pending_data.get("thumbnail_url").and_then(|v| v.as_str());
 
         upload_resumable_batch(
@@ -800,7 +807,11 @@ impl SocialProvider for YouTubeProvider {
             ("likes", "Likes"),
             ("subscribersLost", "Subscribers Lost"),
         ];
-        let metrics_csv = metrics.iter().map(|(k, _)| *k).collect::<Vec<_>>().join(",");
+        let metrics_csv = metrics
+            .iter()
+            .map(|(k, _)| *k)
+            .collect::<Vec<_>>()
+            .join(",");
         let url = format!(
             "{ANALYTICS_API_BASE}/reports?ids=channel==MINE&startDate={start_date}&endDate={end_date}&metrics={metrics_csv}&dimensions=day&sort=day"
         );
@@ -825,10 +836,7 @@ impl SocialProvider for YouTubeProvider {
                         .unwrap_or("")
                         .to_string();
                     for (idx, _) in metrics.iter().enumerate() {
-                        let v = cols
-                            .get(idx + 1)
-                            .and_then(|x| x.as_f64())
-                            .unwrap_or(0.0);
+                        let v = cols.get(idx + 1).and_then(|x| x.as_f64()).unwrap_or(0.0);
                         totals[idx] += v;
                         points_by_metric[idx].push(AnalyticsPoint {
                             date: day.clone(),

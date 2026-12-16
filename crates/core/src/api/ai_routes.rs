@@ -27,7 +27,9 @@ pub async fn handle(
         return match method {
             "GET" => list_conversations(services, ctx).await,
             "POST" => create_conversation(services, ctx, req).await,
-            _ => Err(AppError::NotFound("AI conversations route not found".into())),
+            _ => Err(AppError::NotFound(
+                "AI conversations route not found".into(),
+            )),
         };
     }
 
@@ -36,7 +38,9 @@ pub async fn handle(
             return match (method, sub) {
                 ("GET", "messages") => list_messages(services, ctx, id).await,
                 ("POST", "chat") => chat_in_conversation(services, ctx, id, req).await,
-                _ => Err(AppError::NotFound("AI conversation action not found".into())),
+                _ => Err(AppError::NotFound(
+                    "AI conversation action not found".into(),
+                )),
             };
         } else if method == "DELETE" && !rest.is_empty() {
             let now = services.now_rfc3339();
@@ -69,7 +73,10 @@ async fn list_conversations(
             "SELECT id, title, model, created_at, updated_at FROM ai_conversations \
              WHERE organization_id = ? AND user_id = ? AND deleted_at IS NULL \
              ORDER BY updated_at DESC LIMIT 50",
-            &[DbValue::from(ctx.org_id.clone()), DbValue::from(ctx.user_id.clone())],
+            &[
+                DbValue::from(ctx.org_id.clone()),
+                DbValue::from(ctx.user_id.clone()),
+            ],
         )
         .await?;
 
@@ -100,7 +107,9 @@ async fn create_conversation(
     req: &ApiRequest,
 ) -> Result<ApiResponse, AppError> {
     if !ctx.role.can_edit_posts() {
-        return Err(AppError::Forbidden("Insufficient permissions to start AI conversations".into()));
+        return Err(AppError::Forbidden(
+            "Insufficient permissions to start AI conversations".into(),
+        ));
     }
     let body: CreateConvReq = if req.body.is_empty() {
         CreateConvReq::default()
@@ -161,7 +170,10 @@ async fn list_messages(
             "SELECT id, conversation_id, role, content, tokens_used, created_at \
              FROM ai_messages WHERE conversation_id = ? AND organization_id = ? \
              ORDER BY created_at ASC LIMIT 200",
-            &[DbValue::from(conversation_id), DbValue::from(ctx.org_id.clone())],
+            &[
+                DbValue::from(conversation_id),
+                DbValue::from(ctx.org_id.clone()),
+            ],
         )
         .await?;
 
@@ -194,10 +206,20 @@ async fn chat_in_conversation(
     req: &ApiRequest,
 ) -> Result<ApiResponse, AppError> {
     if !ctx.role.can_edit_posts() {
-        return Err(AppError::Forbidden("Insufficient permissions to chat with AI Copilot".into()));
+        return Err(AppError::Forbidden(
+            "Insufficient permissions to chat with AI Copilot".into(),
+        ));
     }
     let body: ChatReq = req.json()?;
-    let assistant_message =
-        copilot_chat(services, &ctx.org_id, &ctx.user_id, conversation_id, &body.message).await?;
-    Ok(ApiResponse::ok(&json!({ "assistant_message": assistant_message })))
+    let assistant_message = copilot_chat(
+        services,
+        &ctx.org_id,
+        &ctx.user_id,
+        conversation_id,
+        &body.message,
+    )
+    .await?;
+    Ok(ApiResponse::ok(
+        &json!({ "assistant_message": assistant_message }),
+    ))
 }

@@ -457,8 +457,7 @@ async fn shared_check_post_status(
         }
         let mut all_finished = true;
         for cid in &child_ids {
-            let (code, detail) =
-                poll_container_status(provider, graph_host, rt, ctx, cid).await?;
+            let (code, detail) = poll_container_status(provider, graph_host, rt, ctx, cid).await?;
             match code.as_str() {
                 "FINISHED" | "PUBLISHED" => {}
                 "ERROR" | "EXPIRED" => {
@@ -738,7 +737,10 @@ async fn shared_analytics(
     if let Ok(val) = resp.json() {
         if let Some(items) = val.get("data").and_then(|v| v.as_array()) {
             for item in items {
-                let key = item.get("name").and_then(|v| v.as_str()).unwrap_or("metric");
+                let key = item
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("metric");
                 let mut pts = Vec::new();
                 let mut total = 0.0;
                 if let Some(vals) = item.get("values").and_then(|v| v.as_array()) {
@@ -777,7 +779,10 @@ async fn shared_analytics(
             if let Ok(val) = tv_resp.json() {
                 if let Some(items) = val.get("data").and_then(|v| v.as_array()) {
                     for item in items {
-                        let key = item.get("name").and_then(|v| v.as_str()).unwrap_or("metric");
+                        let key = item
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("metric");
                         let total = item
                             .pointer("/total_value/value")
                             .and_then(|v| v.as_f64())
@@ -808,8 +813,9 @@ async fn shared_post_analytics(
     post_id: &str,
 ) -> Result<Vec<AnalyticsSeries>, ProviderError> {
     let tok = urlencoding::encode(&ctx.access_token);
-    let meta_url =
-        format!("{graph_host}/{API_VERSION}/{post_id}?fields=media_product_type&access_token={tok}");
+    let meta_url = format!(
+        "{graph_host}/{API_VERSION}/{post_id}?fields=media_product_type&access_token={tok}"
+    );
     let product_type = rt
         .http
         .send(HttpRequest::new(HttpMethod::Get, meta_url))
@@ -830,8 +836,9 @@ async fn shared_post_analytics(
         _ => "views,reach,saved,likes,comments,shares,total_interactions",
     };
 
-    let ins_url =
-        format!("{graph_host}/{API_VERSION}/{post_id}/insights?metric={metrics}&access_token={tok}");
+    let ins_url = format!(
+        "{graph_host}/{API_VERSION}/{post_id}/insights?metric={metrics}&access_token={tok}"
+    );
     let resp = rt
         .http
         .send(HttpRequest::new(HttpMethod::Get, ins_url))
@@ -852,7 +859,10 @@ async fn shared_post_analytics(
     if let Ok(val) = resp.json() {
         if let Some(items) = val.get("data").and_then(|v| v.as_array()) {
             for item in items {
-                let key = item.get("name").and_then(|v| v.as_str()).unwrap_or("metric");
+                let key = item
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("metric");
                 let total = item
                     .pointer("/values/0/value")
                     .and_then(|v| v.as_f64())
@@ -1308,15 +1318,17 @@ impl SocialProvider for InstagramStandaloneProvider {
             })?;
 
         // 1. Short-lived token via api.instagram.com
-        let token_req =
-            HttpRequest::new(HttpMethod::Post, "https://api.instagram.com/oauth/access_token")
-                .form(vec![
-                    ("client_id".into(), rt.config.client_id.clone()),
-                    ("client_secret".into(), secret.to_string()),
-                    ("grant_type".into(), "authorization_code".into()),
-                    ("redirect_uri".into(), rt.config.redirect_uri.clone()),
-                    ("code".into(), params.code),
-                ]);
+        let token_req = HttpRequest::new(
+            HttpMethod::Post,
+            "https://api.instagram.com/oauth/access_token",
+        )
+        .form(vec![
+            ("client_id".into(), rt.config.client_id.clone()),
+            ("client_secret".into(), secret.to_string()),
+            ("grant_type".into(), "authorization_code".into()),
+            ("redirect_uri".into(), rt.config.redirect_uri.clone()),
+            ("code".into(), params.code),
+        ]);
         let resp = rt
             .http
             .send(token_req)
@@ -1416,7 +1428,9 @@ impl SocialProvider for InstagramStandaloneProvider {
         refresh_token: &str,
         ctx: Option<&IntegrationContext>,
     ) -> Result<AuthTokenDetails, ProviderError> {
-        let token = ctx.map(|c| c.access_token.as_str()).unwrap_or(refresh_token);
+        let token = ctx
+            .map(|c| c.access_token.as_str())
+            .unwrap_or(refresh_token);
         let url = format!(
             "{IG_GRAPH_HOST}/refresh_access_token?grant_type=ig_refresh_token&access_token={}",
             urlencoding::encode(token)
@@ -1477,8 +1491,7 @@ impl SocialProvider for InstagramStandaloneProvider {
         ctx: &IntegrationContext,
         pending_data: &Value,
     ) -> Result<PublishOutcome, ProviderError> {
-        shared_check_post_status("instagram-standalone", IG_GRAPH_HOST, rt, ctx, pending_data)
-            .await
+        shared_check_post_status("instagram-standalone", IG_GRAPH_HOST, rt, ctx, pending_data).await
     }
 
     async fn finalize_post(
@@ -1599,7 +1612,10 @@ mod tests {
             // 5. 2207051 probe check -> container actually PUBLISHED!
             resp(200, json!({ "status_code": "PUBLISHED" })),
             // 6. permalink fetch
-            resp(200, json!({ "permalink": "https://www.instagram.com/p/ABC123/" })),
+            resp(
+                200,
+                json!({ "permalink": "https://www.instagram.com/p/ABC123/" }),
+            ),
         ])));
         let media = MockMedia;
         let cfg = ClientConfig::default();
@@ -1660,7 +1676,10 @@ mod tests {
             other => panic!("expected Ready, got {other:?}"),
         };
 
-        let p4 = provider.finalize_post(&rt, &ctx, &ready_data).await.unwrap();
+        let p4 = provider
+            .finalize_post(&rt, &ctx, &ready_data)
+            .await
+            .unwrap();
         match p4 {
             PublishOutcome::Completed {
                 post_id,

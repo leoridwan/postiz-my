@@ -24,8 +24,8 @@ RUN npm run build
 FROM rust:1-alpine AS rust-builder
 WORKDIR /app
 
-# Build deps for musl linking and bundled SQLite (no OpenSSL required; uses rustls)
-RUN apk add --no-cache musl-dev gcc pkgconfig
+# Build deps for musl linking, ring, and bundled SQLite (no OpenSSL required; uses rustls)
+RUN apk add --no-cache musl-dev gcc pkgconfig linux-headers
 
 # Copy workspace manifests, Rust crates, SQL migrations, and built SPA assets
 COPY Cargo.toml ./

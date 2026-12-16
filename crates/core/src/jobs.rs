@@ -110,11 +110,17 @@ pub async fn resolve_provider_client_config(
             client_id = cid;
             source = "db";
         }
-        if let Some(enc) = r.get_str("client_secret_enc").filter(|s| !s.trim().is_empty()) {
+        if let Some(enc) = r
+            .get_str("client_secret_enc")
+            .filter(|s| !s.trim().is_empty())
+        {
             client_secret = Some(decrypt_secret(&services.config.master_key, &enc)?);
             source = "db";
         }
-        if let Some(extra_enc) = r.get_str("extra_config_enc").filter(|s| !s.trim().is_empty()) {
+        if let Some(extra_enc) = r
+            .get_str("extra_config_enc")
+            .filter(|s| !s.trim().is_empty())
+        {
             if let Ok(plain) = decrypt_secret(&services.config.master_key, &extra_enc) {
                 if let Ok(map) = serde_json::from_str::<HashMap<String, String>>(&plain) {
                     extra = map;
@@ -157,7 +163,11 @@ pub async fn resolve_provider_client_config(
         let env_val = caps
             .env_client_secret_var
             .and_then(|n| services.config.env_var(n))
-            .or_else(|| secret_aliases.iter().find_map(|n| services.config.env_var(n)));
+            .or_else(|| {
+                secret_aliases
+                    .iter()
+                    .find_map(|n| services.config.env_var(n))
+            });
         if let Some(v) = env_val {
             client_secret = Some(v);
             if source == "none" {
@@ -165,15 +175,16 @@ pub async fn resolve_provider_client_config(
             }
         }
     }
-    if provider_id == "discord" {
-        if !extra.contains_key("DISCORD_BOT_TOKEN_ID") && !extra.contains_key("DISCORD_BOT_TOKEN") {
-            if let Some(bt) = services
-                .config
-                .env_var("DISCORD_BOT_TOKEN_ID")
-                .or_else(|| services.config.env_var("DISCORD_BOT_TOKEN"))
-            {
-                extra.insert("DISCORD_BOT_TOKEN".into(), bt);
-            }
+    if provider_id == "discord"
+        && !extra.contains_key("DISCORD_BOT_TOKEN_ID")
+        && !extra.contains_key("DISCORD_BOT_TOKEN")
+    {
+        if let Some(bt) = services
+            .config
+            .env_var("DISCORD_BOT_TOKEN_ID")
+            .or_else(|| services.config.env_var("DISCORD_BOT_TOKEN"))
+        {
+            extra.insert("DISCORD_BOT_TOKEN".into(), bt);
         }
     }
 
@@ -234,7 +245,10 @@ fn build_integration_context(
     services: &AppServices,
     row: &DbRow,
 ) -> Result<(IntegrationContext, bool), AppError> {
-    let access_token = decrypt_secret(&services.config.master_key, &row.req_str("access_token_enc")?)?;
+    let access_token = decrypt_secret(
+        &services.config.master_key,
+        &row.req_str("access_token_enc")?,
+    )?;
     let refresh_token = match row.get_str("refresh_token_enc") {
         Some(enc) if !enc.is_empty() => Some(decrypt_secret(&services.config.master_key, &enc)?),
         _ => None,
@@ -391,6 +405,7 @@ pub async fn fanout_webhooks(
 
 /// Finalize a successfully published post: update DB row, record streak, trigger
 /// webhooks/notifications, schedule child comments, and spawn next recurrence row.
+#[allow(clippy::too_many_arguments)]
 async fn mark_post_published(
     services: &AppServices,
     post: &DbRow,
@@ -521,8 +536,13 @@ async fn mark_post_published(
     }
 
     // Spawn next recurring occurrence (DST-safe) if recurrence_rule is set
-    if let Some(rule) = post.get_str("recurrence_rule").filter(|s| !s.trim().is_empty()) {
-        let tz = post.get_str("timezone_name").unwrap_or_else(|| "UTC".into());
+    if let Some(rule) = post
+        .get_str("recurrence_rule")
+        .filter(|s| !s.trim().is_empty())
+    {
+        let tz = post
+            .get_str("timezone_name")
+            .unwrap_or_else(|| "UTC".into());
         let current_publish_at = post.req_str("publish_at")?;
         let next_count = post.get_i64("recurrence_count").unwrap_or(0) + 1;
         let max_count = post.get_i64("recurrence_max_count");
@@ -532,7 +552,10 @@ async fn mark_post_published(
         if under_limit {
             if let Ok(Some(next_publish_at)) = next_occurrence(&current_publish_at, &tz, &rule) {
                 let before_end = match &end_at {
-                    Some(end_s) => match (parse_rfc3339_utc(&next_publish_at), parse_rfc3339_utc(end_s)) {
+                    Some(end_s) => match (
+                        parse_rfc3339_utc(&next_publish_at),
+                        parse_rfc3339_utc(end_s),
+                    ) {
                         (Ok(n), Ok(e)) => n <= e,
                         _ => true,
                     },
@@ -827,7 +850,10 @@ pub async fn process_publish_post(
         // Already claimed, published, or deleted
         let existing = services
             .db
-            .query_one("SELECT state, release_id, release_url FROM posts WHERE id = ?", &[DbValue::from(post_id)])
+            .query_one(
+                "SELECT state, release_id, release_url FROM posts WHERE id = ?",
+                &[DbValue::from(post_id)],
+            )
             .await?;
         let state = existing
             .as_ref()
@@ -918,18 +944,16 @@ pub async fn process_publish_post(
         .await;
     };
 
-    let (client_cfg, _) = resolve_provider_client_config(
-        services,
-        &org_id,
-        &provider_id,
-        ctx.instance_url.clone(),
-    )
-    .await?;
+    let (client_cfg, _) =
+        resolve_provider_client_config(services, &org_id, &provider_id, ctx.instance_url.clone())
+            .await?;
 
     let media = load_media_items(
         services,
         &org_id,
-        &post.get_str("media_ids_json").unwrap_or_else(|| "[]".into()),
+        &post
+            .get_str("media_ids_json")
+            .unwrap_or_else(|| "[]".into()),
     )
     .await?;
 
@@ -945,7 +969,9 @@ pub async fn process_publish_post(
         title: post.get_str("title"),
         media,
         settings,
-        idempotency_key: post.get_str("idempotency_key").or_else(|| Some(post_id.to_string())),
+        idempotency_key: post
+            .get_str("idempotency_key")
+            .or_else(|| Some(post_id.to_string())),
     };
 
     let media_source = StorageMediaSource {
@@ -963,7 +989,10 @@ pub async fn process_publish_post(
     let parent_release_id = if let Some(parent_id) = post.get_str("parent_post_id") {
         services
             .db
-            .query_one("SELECT release_id FROM posts WHERE id = ?", &[DbValue::from(parent_id)])
+            .query_one(
+                "SELECT release_id FROM posts WHERE id = ?",
+                &[DbValue::from(parent_id)],
+            )
             .await?
             .and_then(|r| r.get_str("release_id"))
     } else {
@@ -971,27 +1000,36 @@ pub async fn process_publish_post(
     };
 
     let mut outcome_res = if let Some(ref parent_rel) = parent_release_id {
-        provider.comment(&rt, &ctx, parent_rel, None, &post_input).await
+        provider
+            .comment(&rt, &ctx, parent_rel, None, &post_input)
+            .await
     } else {
         provider.post(&rt, &ctx, &post_input).await
     };
 
     // If provider reports RefreshNeeded and we have a refresh token, refresh once & retry!
-    if matches!(outcome_res, Err(ProviderError::RefreshNeeded { .. })) {
-        if process_refresh_token(services, &integration_id).await.is_ok() {
-            if let Ok(Some(reloaded)) = services
-                .db
-                .query_one("SELECT * FROM integrations WHERE id = ?", &[DbValue::from(integration_id.clone())])
-                .await
-            {
-                if let Ok((new_ctx, _)) = build_integration_context(services, &reloaded) {
-                    ctx = new_ctx;
-                    outcome_res = if let Some(ref parent_rel) = parent_release_id {
-                        provider.comment(&rt, &ctx, parent_rel, None, &post_input).await
-                    } else {
-                        provider.post(&rt, &ctx, &post_input).await
-                    };
-                }
+    if matches!(outcome_res, Err(ProviderError::RefreshNeeded { .. }))
+        && process_refresh_token(services, &integration_id)
+            .await
+            .is_ok()
+    {
+        if let Ok(Some(reloaded)) = services
+            .db
+            .query_one(
+                "SELECT * FROM integrations WHERE id = ?",
+                &[DbValue::from(integration_id.clone())],
+            )
+            .await
+        {
+            if let Ok((new_ctx, _)) = build_integration_context(services, &reloaded) {
+                ctx = new_ctx;
+                outcome_res = if let Some(ref parent_rel) = parent_release_id {
+                    provider
+                        .comment(&rt, &ctx, parent_rel, None, &post_input)
+                        .await
+                } else {
+                    provider.post(&rt, &ctx, &post_input).await
+                };
             }
         }
     }
@@ -1045,13 +1083,22 @@ pub async fn process_publish_post(
                     )
                     .await
                 }
-                Ok(PublishOutcome::Ready { pending_data: next_pending }) => {
+                Ok(PublishOutcome::Ready {
+                    pending_data: next_pending,
+                }) => {
                     store_pending_state(services, &post, &next_pending, 15, attempt_no, &started_at)
                         .await
                 }
                 Err(err) => {
-                    handle_provider_error(services, &post, &provider_id, err, attempt_no, &started_at)
-                        .await
+                    handle_provider_error(
+                        services,
+                        &post,
+                        &provider_id,
+                        err,
+                        attempt_no,
+                        &started_at,
+                    )
+                    .await
                 }
             }
         }
@@ -1070,8 +1117,7 @@ pub async fn process_publish_post(
             .await
         }
         Err(err) => {
-            handle_provider_error(services, &post, &provider_id, err, attempt_no, &started_at)
-                .await
+            handle_provider_error(services, &post, &provider_id, err, attempt_no, &started_at).await
         }
     }
 }
@@ -1131,7 +1177,9 @@ async fn store_pending_state(
         state: "PUBLISHING".into(),
         release_id: None,
         release_url: None,
-        message: Some(format!("Async upload processing; checking again in {delay}s")),
+        message: Some(format!(
+            "Async upload processing; checking again in {delay}s"
+        )),
     })
 }
 
@@ -1168,7 +1216,10 @@ pub async fn process_check_pending_post(
 
     let integration_row = services
         .db
-        .query_one("SELECT * FROM integrations WHERE id = ?", &[DbValue::from(integration_id.clone())])
+        .query_one(
+            "SELECT * FROM integrations WHERE id = ?",
+            &[DbValue::from(integration_id.clone())],
+        )
         .await?
         .ok_or_else(|| AppError::NotFound("Integration not found".into()))?;
 
@@ -1210,50 +1261,63 @@ pub async fn process_check_pending_post(
             )
             .await
         }
-        Ok(PublishOutcome::Ready { pending_data: ready_data }) => {
-            match provider.finalize_post(&rt, &ctx, &ready_data).await {
-                Ok(PublishOutcome::Completed {
-                    post_id: release_id,
-                    release_url,
-                }) => {
-                    mark_post_published(
-                        services,
-                        &post,
-                        &provider_id,
-                        &release_id,
-                        &release_url,
-                        None,
-                        attempt_no,
-                        &started_at,
-                    )
-                    .await
-                }
-                Ok(PublishOutcome::Pending {
-                    pending_data: next,
-                    poll_after_secs,
-                }) => {
-                    store_pending_state(services, &post, &next, poll_after_secs, attempt_no, &started_at)
-                        .await
-                }
-                Ok(PublishOutcome::Ready { pending_data: next }) => {
-                    store_pending_state(services, &post, &next, 15, attempt_no, &started_at).await
-                }
-                Err(err) => {
-                    handle_provider_error(services, &post, &provider_id, err, attempt_no, &started_at)
-                        .await
-                }
+        Ok(PublishOutcome::Ready {
+            pending_data: ready_data,
+        }) => match provider.finalize_post(&rt, &ctx, &ready_data).await {
+            Ok(PublishOutcome::Completed {
+                post_id: release_id,
+                release_url,
+            }) => {
+                mark_post_published(
+                    services,
+                    &post,
+                    &provider_id,
+                    &release_id,
+                    &release_url,
+                    None,
+                    attempt_no,
+                    &started_at,
+                )
+                .await
             }
-        }
+            Ok(PublishOutcome::Pending {
+                pending_data: next,
+                poll_after_secs,
+            }) => {
+                store_pending_state(
+                    services,
+                    &post,
+                    &next,
+                    poll_after_secs,
+                    attempt_no,
+                    &started_at,
+                )
+                .await
+            }
+            Ok(PublishOutcome::Ready { pending_data: next }) => {
+                store_pending_state(services, &post, &next, 15, attempt_no, &started_at).await
+            }
+            Err(err) => {
+                handle_provider_error(services, &post, &provider_id, err, attempt_no, &started_at)
+                    .await
+            }
+        },
         Ok(PublishOutcome::Pending {
             pending_data: next,
             poll_after_secs,
         }) => {
-            store_pending_state(services, &post, &next, poll_after_secs, attempt_no, &started_at)
-                .await
+            store_pending_state(
+                services,
+                &post,
+                &next,
+                poll_after_secs,
+                attempt_no,
+                &started_at,
+            )
+            .await
         }
         Err(err) => {
-            handle_provider_error(services, &post, &provider_id, err, attempt_no, &started_at)
-                .await
+            handle_provider_error(services, &post, &provider_id, err, attempt_no, &started_at).await
         }
     }
 }
@@ -1428,7 +1492,8 @@ pub async fn process_refresh_token(
     let now = services.now_rfc3339();
     match provider.refresh_token(&rt, &refresh_tok, Some(&ctx)).await {
         Ok(details) => {
-            let new_access_enc = encrypt_secret(&services.config.master_key, &details.access_token)?;
+            let new_access_enc =
+                encrypt_secret(&services.config.master_key, &details.access_token)?;
             let new_refresh_enc = match details.refresh_token.as_deref() {
                 Some(rtok) if !rtok.trim().is_empty() => {
                     Some(encrypt_secret(&services.config.master_key, rtok)?)
@@ -1511,7 +1576,10 @@ pub async fn process_poll_autopost(
 
     let mut req = HttpRequest::new(HttpMethod::Get, &feed_url)
         .header("User-Agent", "postiz-my-rss/1.0")
-        .header("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml");
+        .header(
+            "Accept",
+            "application/rss+xml, application/atom+xml, application/xml, text/xml",
+        );
 
     if let Some(etag) = ap.get_str("last_etag").filter(|s| !s.is_empty()) {
         req = req.header("If-None-Match", etag);
@@ -1527,7 +1595,11 @@ pub async fn process_poll_autopost(
                 .db
                 .execute(
                     "UPDATE autoposts SET last_checked_at = ?, last_error = ? WHERE id = ?",
-                    &[DbValue::from(now), DbValue::from(e.to_string()), DbValue::from(autopost_id)],
+                    &[
+                        DbValue::from(now),
+                        DbValue::from(e.to_string()),
+                        DbValue::from(autopost_id),
+                    ],
                 )
                 .await;
             return Err(e);
@@ -1551,7 +1623,11 @@ pub async fn process_poll_autopost(
             .db
             .execute(
                 "UPDATE autoposts SET last_checked_at = ?, last_error = ? WHERE id = ?",
-                &[DbValue::from(now), DbValue::from(msg.clone()), DbValue::from(autopost_id)],
+                &[
+                    DbValue::from(now),
+                    DbValue::from(msg.clone()),
+                    DbValue::from(autopost_id),
+                ],
             )
             .await;
         return Err(AppError::External(msg));
@@ -1858,7 +1934,7 @@ pub async fn dispatch_queue_message(
             let _ = process_deliver_webhook(services, &webhook_id, &event_type, &payload).await?;
         }
         QueueMessage::RefreshToken { integration_id } => {
-            let _ = process_refresh_token(services, &integration_id).await?;
+            process_refresh_token(services, &integration_id).await?;
         }
         QueueMessage::PollAutopost { autopost_id } => {
             let _ = process_poll_autopost(services, &autopost_id).await?;
@@ -2009,7 +2085,10 @@ pub async fn run_scheduler_tick(services: &AppServices) -> Result<SchedulerTickR
         );
         if let Ok(Some(src)) = services
             .db
-            .query_one(&pick_sql, &[DbValue::from(eq_id.clone()), DbValue::from(eq_org.clone())])
+            .query_one(
+                &pick_sql,
+                &[DbValue::from(eq_id.clone()), DbValue::from(eq_org.clone())],
+            )
             .await
         {
             let Ok(iid) = src.req_str("integration_id") else {
@@ -2149,11 +2228,11 @@ pub async fn run_scheduler_tick(services: &AppServices) -> Result<SchedulerTickR
         let attempts = j.get_i64("attempts").unwrap_or(1);
         let max_attempts = j.get_i64("max_attempts").unwrap_or(5);
 
-        let exec_res: Result<(), AppError> = match serde_json::from_str::<QueueMessage>(&payload_str)
-        {
-            Ok(msg) => dispatch_queue_message(services, msg).await,
-            Err(e) => Err(AppError::Internal(format!("Invalid job payload JSON: {e}"))),
-        };
+        let exec_res: Result<(), AppError> =
+            match serde_json::from_str::<QueueMessage>(&payload_str) {
+                Ok(msg) => dispatch_queue_message(services, msg).await,
+                Err(e) => Err(AppError::Internal(format!("Invalid job payload JSON: {e}"))),
+            };
 
         let done_ts = services.now_rfc3339();
         match exec_res {
@@ -2168,7 +2247,11 @@ pub async fn run_scheduler_tick(services: &AppServices) -> Result<SchedulerTickR
                 report.processed_jobs += 1;
             }
             Err(e) => {
-                let next_status = if attempts >= max_attempts { "failed" } else { "pending" };
+                let next_status = if attempts >= max_attempts {
+                    "failed"
+                } else {
+                    "pending"
+                };
                 let retry_at = unix_to_rfc3339(services.now_unix() + 60 * attempts);
                 let _ = services
                     .db
@@ -2190,7 +2273,10 @@ pub async fn run_scheduler_tick(services: &AppServices) -> Result<SchedulerTickR
     // 6. Clean up expired OAuth states
     let _ = services
         .db
-        .execute("DELETE FROM oauth_states WHERE expires_at < ?", &[DbValue::from(now)])
+        .execute(
+            "DELETE FROM oauth_states WHERE expires_at < ?",
+            &[DbValue::from(now)],
+        )
         .await;
 
     Ok(report)

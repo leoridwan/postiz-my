@@ -225,8 +225,16 @@ async fn update_tag(
             "UPDATE tags SET name = COALESCE(?, name), color = COALESCE(?, color) \
              WHERE id = ? AND organization_id = ? AND deleted_at IS NULL",
             &[
-                DbValue::from(body.name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())),
-                DbValue::from(body.color.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())),
+                DbValue::from(
+                    body.name
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty()),
+                ),
+                DbValue::from(
+                    body.color
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty()),
+                ),
                 DbValue::from(id),
                 DbValue::from(ctx.org_id.clone()),
             ],
@@ -263,7 +271,11 @@ async fn delete_tag(
         .db
         .execute(
             "UPDATE tags SET deleted_at = ? WHERE id = ? AND organization_id = ?",
-            &[DbValue::from(now), DbValue::from(id), DbValue::from(ctx.org_id.clone())],
+            &[
+                DbValue::from(now),
+                DbValue::from(id),
+                DbValue::from(ctx.org_id.clone()),
+            ],
         )
         .await?;
     Ok(ApiResponse::ok(&json!({ "ok": true })))
@@ -273,7 +285,10 @@ async fn delete_tag(
 // Signatures
 // =============================================================================
 
-async fn list_signatures(services: &AppServices, ctx: &AuthContext) -> Result<ApiResponse, AppError> {
+async fn list_signatures(
+    services: &AppServices,
+    ctx: &AuthContext,
+) -> Result<ApiResponse, AppError> {
     let rows = services
         .db
         .query(
@@ -387,7 +402,11 @@ async fn update_signature(
              auto_add = COALESCE(?, auto_add), channel_ids_json = ? \
              WHERE id = ? AND organization_id = ? AND deleted_at IS NULL",
             &[
-                DbValue::from(body.name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())),
+                DbValue::from(
+                    body.name
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty()),
+                ),
                 DbValue::from(body.content),
                 DbValue::from(body.auto_add),
                 DbValue::from(cids_json),
@@ -429,7 +448,11 @@ async fn delete_signature(
         .db
         .execute(
             "UPDATE signatures SET deleted_at = ? WHERE id = ? AND organization_id = ?",
-            &[DbValue::from(now), DbValue::from(id), DbValue::from(ctx.org_id.clone())],
+            &[
+                DbValue::from(now),
+                DbValue::from(id),
+                DbValue::from(ctx.org_id.clone()),
+            ],
         )
         .await?;
     Ok(ApiResponse::ok(&json!({ "ok": true })))
@@ -444,7 +467,8 @@ async fn list_sets(
     ctx: &AuthContext,
     req: &ApiRequest,
 ) -> Result<ApiResponse, AppError> {
-    let mut sql = String::from("SELECT * FROM sets WHERE organization_id = ? AND deleted_at IS NULL");
+    let mut sql =
+        String::from("SELECT * FROM sets WHERE organization_id = ? AND deleted_at IS NULL");
     let mut params = vec![DbValue::from(ctx.org_id.clone())];
     if let Some(cat) = req.query.get("category").filter(|s| !s.is_empty()) {
         sql.push_str(" AND category = ?");
@@ -492,7 +516,10 @@ async fn create_set(
         return Err(AppError::Forbidden("Insufficient permissions".into()));
     }
     let body: SetReq = req.json()?;
-    if !matches!(body.category.as_str(), "template" | "hashtags" | "snippet" | "channel_set") {
+    if !matches!(
+        body.category.as_str(),
+        "template" | "hashtags" | "snippet" | "channel_set"
+    ) {
         return Err(AppError::BadRequest("Invalid set category".into()));
     }
     let id = services.new_id();
@@ -540,7 +567,10 @@ async fn update_set(
     }
     let body: UpdateSetReq = req.json()?;
     if let Some(ref cat) = body.category {
-        if !matches!(cat.as_str(), "template" | "hashtags" | "snippet" | "channel_set") {
+        if !matches!(
+            cat.as_str(),
+            "template" | "hashtags" | "snippet" | "channel_set"
+        ) {
             return Err(AppError::BadRequest("Invalid set category".into()));
         }
     }
@@ -594,7 +624,11 @@ async fn delete_set(
         .db
         .execute(
             "UPDATE sets SET deleted_at = ? WHERE id = ? AND organization_id = ?",
-            &[DbValue::from(now), DbValue::from(id), DbValue::from(ctx.org_id.clone())],
+            &[
+                DbValue::from(now),
+                DbValue::from(id),
+                DbValue::from(ctx.org_id.clone()),
+            ],
         )
         .await?;
     Ok(ApiResponse::ok(&json!({ "ok": true })))
@@ -604,7 +638,10 @@ async fn delete_set(
 // Evergreen Queues
 // =============================================================================
 
-async fn list_evergreen(services: &AppServices, ctx: &AuthContext) -> Result<ApiResponse, AppError> {
+async fn list_evergreen(
+    services: &AppServices,
+    ctx: &AuthContext,
+) -> Result<ApiResponse, AppError> {
     let rows = services
         .db
         .query(
@@ -720,9 +757,13 @@ async fn update_evergreen(
     if let Some(ref tz) = body.timezone_name {
         validate_timezone(tz)?;
     }
-    let slots_json = body
-        .schedule_slots
-        .map(|v| if v.is_null() { "[]".into() } else { v.to_string() });
+    let slots_json = body.schedule_slots.map(|v| {
+        if v.is_null() {
+            "[]".into()
+        } else {
+            v.to_string()
+        }
+    });
     services
         .db
         .execute(
@@ -733,7 +774,11 @@ async fn update_evergreen(
              paused = COALESCE(?, paused), shuffle = COALESCE(?, shuffle) \
              WHERE id = ? AND organization_id = ? AND deleted_at IS NULL",
             &[
-                DbValue::from(body.name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())),
+                DbValue::from(
+                    body.name
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty()),
+                ),
                 DbValue::from(body.color),
                 DbValue::from(slots_json),
                 DbValue::from(body.timezone_name),
@@ -779,7 +824,11 @@ async fn delete_evergreen(
         .db
         .execute(
             "UPDATE evergreen_queues SET deleted_at = ? WHERE id = ? AND organization_id = ?",
-            &[DbValue::from(now), DbValue::from(id), DbValue::from(ctx.org_id.clone())],
+            &[
+                DbValue::from(now),
+                DbValue::from(id),
+                DbValue::from(ctx.org_id.clone()),
+            ],
         )
         .await?;
     Ok(ApiResponse::ok(&json!({ "ok": true })))
@@ -789,7 +838,10 @@ async fn delete_evergreen(
 // Short Links
 // =============================================================================
 
-async fn list_short_links(services: &AppServices, ctx: &AuthContext) -> Result<ApiResponse, AppError> {
+async fn list_short_links(
+    services: &AppServices,
+    ctx: &AuthContext,
+) -> Result<ApiResponse, AppError> {
     let rows = services
         .db
         .query(
@@ -813,7 +865,9 @@ async fn list_short_links(services: &AppServices, ctx: &AuthContext) -> Result<A
             })
         })
         .collect();
-    Ok(ApiResponse::ok(&json!({ "links": links, "short_links": links })))
+    Ok(ApiResponse::ok(
+        &json!({ "links": links, "short_links": links }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -843,14 +897,26 @@ async fn create_short_link(
                 )
                 .await?;
             if exists.is_none() {
-                return Err(AppError::NotFound("Referenced post not found in workspace".into()));
+                return Err(AppError::NotFound(
+                    "Referenced post not found in workspace".into(),
+                ));
             }
         }
     }
 
-    let code = match body.custom_code.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let code = match body
+        .custom_code
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(custom) => {
-            if custom.len() < 3 || custom.len() > 32 || !custom.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            if custom.len() < 3
+                || custom.len() > 32
+                || !custom
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            {
                 return Err(AppError::BadRequest(
                     "custom_code must be 3..32 alphanumeric, hyphen, or underscore chars".into(),
                 ));
@@ -925,7 +991,10 @@ async fn list_notifications(
             "SELECT * FROM notifications \
              WHERE organization_id = ? AND (user_id IS NULL OR user_id = ?) \
              ORDER BY created_at DESC LIMIT 100",
-            &[DbValue::from(ctx.org_id.clone()), DbValue::from(ctx.user_id.clone())],
+            &[
+                DbValue::from(ctx.org_id.clone()),
+                DbValue::from(ctx.user_id.clone()),
+            ],
         )
         .await?;
 
@@ -1026,7 +1095,9 @@ async fn create_announcement(
     let body: CreateAnnouncementReq = req.json()?;
     let color = body.color.to_ascii_uppercase();
     if !matches!(color.as_str(), "INFO" | "WARNING" | "ERROR") {
-        return Err(AppError::BadRequest("color must be INFO, WARNING, or ERROR".into()));
+        return Err(AppError::BadRequest(
+            "color must be INFO, WARNING, or ERROR".into(),
+        ));
     }
     let id = services.new_id();
     let now = services.now_rfc3339();
@@ -1064,7 +1135,10 @@ async fn delete_announcement(
     }
     services
         .db
-        .execute("UPDATE announcements SET active = 0 WHERE id = ?", &[DbValue::from(id)])
+        .execute(
+            "UPDATE announcements SET active = 0 WHERE id = ?",
+            &[DbValue::from(id)],
+        )
         .await?;
     Ok(ApiResponse::ok(&json!({ "ok": true })))
 }

@@ -43,7 +43,9 @@ impl SqliteDatabase {
         } else {
             Connection::open(cleaned_path)
         }
-        .map_err(|e| AppError::Database(format!("Failed to open SQLite DB '{cleaned_path}': {e}")))?;
+        .map_err(|e| {
+            AppError::Database(format!("Failed to open SQLite DB '{cleaned_path}': {e}"))
+        })?;
 
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
@@ -84,8 +86,9 @@ impl SqliteDatabase {
             .map_err(|e| AppError::Database(e.to_string()))?;
 
         if !already_applied {
-            conn.execute_batch(MIGRATION_0001)
-                .map_err(|e| AppError::Database(format!("Migration 0001_initial.sql failed: {e}")))?;
+            conn.execute_batch(MIGRATION_0001).map_err(|e| {
+                AppError::Database(format!("Migration 0001_initial.sql failed: {e}"))
+            })?;
             conn.execute(
                 "INSERT INTO _migrations (name) VALUES (?1)",
                 ["0001_initial.sql"],

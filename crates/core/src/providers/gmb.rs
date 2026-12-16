@@ -115,7 +115,11 @@ impl SocialProvider for GmbProvider {
             let has_title = post
                 .title
                 .as_deref()
-                .or_else(|| post.settings.pointer("/event/title").and_then(|v| v.as_str()))
+                .or_else(|| {
+                    post.settings
+                        .pointer("/event/title")
+                        .and_then(|v| v.as_str())
+                })
                 .is_some_and(|s| !s.trim().is_empty());
             if !has_title {
                 issues.push(ValidationIssue {
@@ -147,10 +151,7 @@ impl SocialProvider for GmbProvider {
             })
             .unwrap_or_else(|| format!("Google Business Profile API error (HTTP {status})"));
 
-        if status == 401
-            || body.contains("UNAUTHENTICATED")
-            || body.contains("invalid_grant")
-        {
+        if status == 401 || body.contains("UNAUTHENTICATED") || body.contains("invalid_grant") {
             return ProviderError::RefreshNeeded {
                 provider: PROVIDER_ID,
                 message,
@@ -281,7 +282,10 @@ impl SocialProvider for GmbProvider {
             picture_url: picture,
             access_token,
             refresh_token,
-            expires_in_secs: tok.get("expires_in").and_then(|v| v.as_i64()).or(Some(3600)),
+            expires_in_secs: tok
+                .get("expires_in")
+                .and_then(|v| v.as_i64())
+                .or(Some(3600)),
             granted_scopes: SCOPES.iter().map(|s| s.to_string()).collect(),
             instance_url: None,
             metadata: json!({ "requires_location_selection": true }),
@@ -333,7 +337,10 @@ impl SocialProvider for GmbProvider {
             picture_url: None,
             access_token,
             refresh_token: Some(refresh_token.to_string()),
-            expires_in_secs: tok.get("expires_in").and_then(|v| v.as_i64()).or(Some(3600)),
+            expires_in_secs: tok
+                .get("expires_in")
+                .and_then(|v| v.as_i64())
+                .or(Some(3600)),
             granted_scopes: SCOPES.iter().map(|s| s.to_string()).collect(),
             instance_url: None,
             metadata: json!({}),
@@ -450,7 +457,11 @@ impl SocialProvider for GmbProvider {
             "topicType": topic_type,
         });
 
-        if let Some(cta) = post.settings.get("call_to_action").filter(|v| v.is_object()) {
+        if let Some(cta) = post
+            .settings
+            .get("call_to_action")
+            .filter(|v| v.is_object())
+        {
             body["callToAction"] = cta.clone();
         }
         if let Some(img) = post.media.iter().find(|m| m.is_image()) {
@@ -564,8 +575,9 @@ impl SocialProvider for GmbProvider {
             .and_then(|v| v.as_array())
         {
             for group in multi {
-                if let Some(series_list) =
-                    group.get("dailyMetricTimeSeries").and_then(|v| v.as_array())
+                if let Some(series_list) = group
+                    .get("dailyMetricTimeSeries")
+                    .and_then(|v| v.as_array())
                 {
                     for s in series_list {
                         let metric = s
@@ -579,9 +591,18 @@ impl SocialProvider for GmbProvider {
                             .and_then(|v| v.as_array())
                         {
                             for dv in dated {
-                                let y = dv.pointer("/date/year").and_then(|v| v.as_i64()).unwrap_or(1970);
-                                let m = dv.pointer("/date/month").and_then(|v| v.as_i64()).unwrap_or(1);
-                                let d = dv.pointer("/date/day").and_then(|v| v.as_i64()).unwrap_or(1);
+                                let y = dv
+                                    .pointer("/date/year")
+                                    .and_then(|v| v.as_i64())
+                                    .unwrap_or(1970);
+                                let m = dv
+                                    .pointer("/date/month")
+                                    .and_then(|v| v.as_i64())
+                                    .unwrap_or(1);
+                                let d = dv
+                                    .pointer("/date/day")
+                                    .and_then(|v| v.as_i64())
+                                    .unwrap_or(1);
                                 let date = format!("{y:04}-{m:02}-{d:02}");
                                 let v = dv
                                     .get("value")

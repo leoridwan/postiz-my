@@ -45,7 +45,9 @@ pub async fn handle(
         ("GET", "/api/v1/posts/find-slot") => return find_slot(services, ctx, req).await,
         ("POST", "/api/v1/posts/validate") => return validate_posts(services, ctx, req).await,
         ("POST", "/api/v1/posts/bulk-csv/preview") => return bulk_csv_preview(ctx, req).await,
-        ("POST", "/api/v1/posts/bulk-csv/import") => return bulk_csv_import(services, ctx, req).await,
+        ("POST", "/api/v1/posts/bulk-csv/import") => {
+            return bulk_csv_import(services, ctx, req).await
+        }
         ("GET", "/api/v1/posts/export") => return export_posts(services, ctx, req).await,
         _ => {}
     }
@@ -135,7 +137,9 @@ pub async fn list_posts(
         params.push(DbValue::from(cid.clone()));
     }
     if let Some(tid) = req.query.get("tag_id").filter(|s| !s.is_empty()) {
-        sql.push_str(" AND EXISTS (SELECT 1 FROM post_tags pt WHERE pt.post_id = p.id AND pt.tag_id = ?)");
+        sql.push_str(
+            " AND EXISTS (SELECT 1 FROM post_tags pt WHERE pt.post_id = p.id AND pt.tag_id = ?)",
+        );
         params.push(DbValue::from(tid.clone()));
     }
     if let Some(search) = req.query.get("search").filter(|s| !s.trim().is_empty()) {
@@ -198,7 +202,9 @@ async fn calendar_posts(
         params.push(DbValue::from(cid.clone()));
     }
     if let Some(tid) = req.query.get("tag_id").filter(|s| !s.is_empty()) {
-        sql.push_str(" AND EXISTS (SELECT 1 FROM post_tags pt WHERE pt.post_id = p.id AND pt.tag_id = ?)");
+        sql.push_str(
+            " AND EXISTS (SELECT 1 FROM post_tags pt WHERE pt.post_id = p.id AND pt.tag_id = ?)",
+        );
         params.push(DbValue::from(tid.clone()));
     }
 
@@ -262,7 +268,10 @@ async fn find_slot(
         .query_one(
             "SELECT posting_times_json, customer_id FROM integrations \
              WHERE id = ? AND organization_id = ? AND deleted_at IS NULL",
-            &[DbValue::from(integration_id.clone()), DbValue::from(ctx.org_id.clone())],
+            &[
+                DbValue::from(integration_id.clone()),
+                DbValue::from(ctx.org_id.clone()),
+            ],
         )
         .await?
         .ok_or_else(|| AppError::NotFound("Integration not found".into()))?;
@@ -270,7 +279,10 @@ async fn find_slot(
 
     let user_tz = services
         .db
-        .query_one("SELECT timezone_name FROM users WHERE id = ?", &[DbValue::from(ctx.user_id.clone())])
+        .query_one(
+            "SELECT timezone_name FROM users WHERE id = ?",
+            &[DbValue::from(ctx.user_id.clone())],
+        )
         .await?
         .and_then(|r| r.get_str("timezone_name"))
         .unwrap_or_else(|| "UTC".into());
@@ -504,11 +516,15 @@ pub async fn create_posts(
     req: &ApiRequest,
 ) -> Result<ApiResponse, AppError> {
     if !ctx.role.can_edit_posts() {
-        return Err(AppError::Forbidden("Insufficient permissions to create posts".into()));
+        return Err(AppError::Forbidden(
+            "Insufficient permissions to create posts".into(),
+        ));
     }
     let body: CreatePostsReq = req.json()?;
     if body.posts.is_empty() {
-        return Err(AppError::BadRequest("At least one target channel post is required".into()));
+        return Err(AppError::BadRequest(
+            "At least one target channel post is required".into(),
+        ));
     }
     validate_timezone(&body.timezone_name)?;
     if let Some(ref rule) = body.recurrence_rule {
@@ -525,7 +541,9 @@ pub async fn create_posts(
                 )
                 .await?;
             if exists.is_none() {
-                return Err(AppError::NotFound("Evergreen queue not found in workspace".into()));
+                return Err(AppError::NotFound(
+                    "Evergreen queue not found in workspace".into(),
+                ));
             }
         }
     }
@@ -585,7 +603,10 @@ pub async fn create_posts(
             .query_one(
                 "SELECT id, provider_id, customer_id FROM integrations \
                  WHERE id = ? AND organization_id = ? AND deleted_at IS NULL",
-                &[DbValue::from(item.integration_id.clone()), DbValue::from(ctx.org_id.clone())],
+                &[
+                    DbValue::from(item.integration_id.clone()),
+                    DbValue::from(ctx.org_id.clone()),
+                ],
             )
             .await?
             .ok_or_else(|| {
@@ -641,7 +662,8 @@ pub async fn create_posts(
             .await?;
 
         if body.short_link {
-            let shortened = shorten_urls_in_text(services, &ctx.org_id, &post_id, &final_content).await;
+            let shortened =
+                shorten_urls_in_text(services, &ctx.org_id, &post_id, &final_content).await;
             if shortened != final_content {
                 services
                     .db
@@ -911,7 +933,10 @@ async fn update_post(
             &[
                 DbValue::from(body.content),
                 DbValue::from(body.title),
-                DbValue::from(body.media_ids.map(|m| serde_json::to_string(&m).unwrap_or_else(|_| "[]".into()))),
+                DbValue::from(
+                    body.media_ids
+                        .map(|m| serde_json::to_string(&m).unwrap_or_else(|_| "[]".into())),
+                ),
                 DbValue::from(body.settings.map(|v| v.to_string())),
                 DbValue::from(publish_at),
                 DbValue::from(body.timezone_name),
@@ -927,7 +952,10 @@ async fn update_post(
     if let Some(tag_ids) = body.tag_ids {
         let _ = services
             .db
-            .execute("DELETE FROM post_tags WHERE post_id = ?", &[DbValue::from(id)])
+            .execute(
+                "DELETE FROM post_tags WHERE post_id = ?",
+                &[DbValue::from(id)],
+            )
             .await;
         for tid in tag_ids {
             let _ = services
@@ -955,7 +983,9 @@ async fn update_post(
         .await?
         .ok_or_else(|| AppError::NotFound("Post not found".into()))?;
 
-    Ok(ApiResponse::ok(&json!({ "post": PostDto::from_row(&row)? })))
+    Ok(ApiResponse::ok(
+        &json!({ "post": PostDto::from_row(&row)? }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -994,7 +1024,10 @@ async fn reschedule_post(
                     "SELECT i.customer_id AS channel_customer_id FROM posts p \
                      JOIN integrations i ON i.id = p.integration_id \
                      WHERE p.group_id = ? AND p.organization_id = ? AND p.deleted_at IS NULL",
-                    &[DbValue::from(group_id.clone()), DbValue::from(ctx.org_id.clone())],
+                    &[
+                        DbValue::from(group_id.clone()),
+                        DbValue::from(ctx.org_id.clone()),
+                    ],
                 )
                 .await?;
             for gr in &group_rows {
@@ -1041,7 +1074,9 @@ async fn publish_now(
     id: &str,
 ) -> Result<ApiResponse, AppError> {
     if !ctx.role.can_schedule_direct() {
-        return Err(AppError::Forbidden("Insufficient role to publish immediately".into()));
+        return Err(AppError::Forbidden(
+            "Insufficient role to publish immediately".into(),
+        ));
     }
     let _ = require_post_access(services, ctx, id).await?;
     let now = services.now_rfc3339();
@@ -1060,7 +1095,8 @@ async fn publish_now(
         .await?;
     if updated == 0 {
         return Err(AppError::Conflict(
-            "Post cannot be published immediately (already published, in progress, or not found)".into(),
+            "Post cannot be published immediately (already published, in progress, or not found)"
+                .into(),
         ));
     }
 
@@ -1087,7 +1123,9 @@ async fn retry_post(
     id: &str,
 ) -> Result<ApiResponse, AppError> {
     if !ctx.role.can_schedule_direct() {
-        return Err(AppError::Forbidden("Insufficient role to retry failed posts".into()));
+        return Err(AppError::Forbidden(
+            "Insufficient role to retry failed posts".into(),
+        ));
     }
     let _ = require_post_access(services, ctx, id).await?;
     let now = services.now_rfc3339();
@@ -1123,7 +1161,9 @@ async fn retry_post(
         .await?
         .ok_or_else(|| AppError::NotFound("Post not found".into()))?;
 
-    Ok(ApiResponse::ok(&json!({ "post": PostDto::from_row(&row)? })))
+    Ok(ApiResponse::ok(
+        &json!({ "post": PostDto::from_row(&row)? }),
+    ))
 }
 
 async fn duplicate_post(
@@ -1176,7 +1216,9 @@ async fn duplicate_post(
         .await?
         .ok_or_else(|| AppError::Internal("Failed to load duplicated post".into()))?;
 
-    Ok(ApiResponse::created(&json!({ "post": PostDto::from_row(&row)? })))
+    Ok(ApiResponse::created(
+        &json!({ "post": PostDto::from_row(&row)? }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -1218,7 +1260,9 @@ async fn approve_post(
         )
         .await?;
     if updated == 0 {
-        return Err(AppError::NotFound("Post not found or not awaiting approval".into()));
+        return Err(AppError::NotFound(
+            "Post not found or not awaiting approval".into(),
+        ));
     }
 
     if let Some(text) = body.comment.filter(|s| !s.trim().is_empty()) {
@@ -1269,7 +1313,9 @@ async fn approve_post(
         .await?
         .ok_or_else(|| AppError::NotFound("Post not found".into()))?;
 
-    Ok(ApiResponse::ok(&json!({ "post": PostDto::from_row(&row)? })))
+    Ok(ApiResponse::ok(
+        &json!({ "post": PostDto::from_row(&row)? }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -1336,7 +1382,9 @@ async fn request_changes(
         .await?
         .ok_or_else(|| AppError::NotFound("Post not found".into()))?;
 
-    Ok(ApiResponse::ok(&json!({ "post": PostDto::from_row(&row)? })))
+    Ok(ApiResponse::ok(
+        &json!({ "post": PostDto::from_row(&row)? }),
+    ))
 }
 
 pub async fn delete_post(
@@ -1365,7 +1413,10 @@ pub async fn delete_post(
                     "SELECT i.customer_id AS channel_customer_id FROM posts p \
                      JOIN integrations i ON i.id = p.integration_id \
                      WHERE p.group_id = ? AND p.organization_id = ? AND p.deleted_at IS NULL",
-                    &[DbValue::from(gid.clone()), DbValue::from(ctx.org_id.clone())],
+                    &[
+                        DbValue::from(gid.clone()),
+                        DbValue::from(ctx.org_id.clone()),
+                    ],
                 )
                 .await?;
             for gr in &group_rows {
@@ -1607,8 +1658,10 @@ async fn export_posts(
             .iter()
             .filter_map(|r| PostDto::from_row(r).ok())
             .collect();
-        return Ok(ApiResponse::ok(&json!({ "posts": posts }))
-            .with_header("content-disposition", "attachment; filename=\"postiz-posts.json\""));
+        return Ok(ApiResponse::ok(&json!({ "posts": posts })).with_header(
+            "content-disposition",
+            "attachment; filename=\"postiz-posts.json\"",
+        ));
     }
 
     let csv_rows: Vec<PostCsvExportRow> = rows
@@ -1628,8 +1681,12 @@ async fn export_posts(
         .collect();
 
     let csv = export_posts_csv(&csv_rows);
-    Ok(ApiResponse::bytes(200, "text/csv; charset=utf-8", csv.into_bytes())
-        .with_header("content-disposition", "attachment; filename=\"postiz-posts.csv\""))
+    Ok(
+        ApiResponse::bytes(200, "text/csv; charset=utf-8", csv.into_bytes()).with_header(
+            "content-disposition",
+            "attachment; filename=\"postiz-posts.csv\"",
+        ),
+    )
 }
 
 // =============================================================================
@@ -1934,11 +1991,16 @@ async fn create_review_link(
                     "SELECT p.id, i.customer_id AS channel_customer_id \
                      FROM posts p JOIN integrations i ON i.id = p.integration_id \
                      WHERE p.group_id = ? AND p.organization_id = ? AND p.deleted_at IS NULL",
-                    &[DbValue::from(body.target_id.clone()), DbValue::from(ctx.org_id.clone())],
+                    &[
+                        DbValue::from(body.target_id.clone()),
+                        DbValue::from(ctx.org_id.clone()),
+                    ],
                 )
                 .await?;
             if group_posts.is_empty() {
-                return Err(AppError::NotFound("Post group not found in workspace".into()));
+                return Err(AppError::NotFound(
+                    "Post group not found in workspace".into(),
+                ));
             }
             for gp in &group_posts {
                 ctx.require_customer_access(gp.get_str("channel_customer_id").as_deref())?;
@@ -2000,7 +2062,10 @@ async fn create_review_link(
         )
         .await?;
 
-    let url = format!("{}/review/{token}", services.config.app_url.trim_end_matches('/'));
+    let url = format!(
+        "{}/review/{token}",
+        services.config.app_url.trim_end_matches('/')
+    );
     Ok(ApiResponse::created(&json!({
         "link": {
             "id": id,
@@ -2029,7 +2094,11 @@ async fn delete_review_link(
         .db
         .execute(
             "UPDATE review_links SET revoked_at = ? WHERE id = ? AND organization_id = ?",
-            &[DbValue::from(now), DbValue::from(id), DbValue::from(ctx.org_id.clone())],
+            &[
+                DbValue::from(now),
+                DbValue::from(id),
+                DbValue::from(ctx.org_id.clone()),
+            ],
         )
         .await?;
     Ok(ApiResponse::ok(&json!({ "ok": true })))
@@ -2204,7 +2273,9 @@ pub async fn public_review_comment(
 ) -> Result<ApiResponse, AppError> {
     let link = load_valid_review_link(services, token).await?;
     if !link.get_bool("allow_comments") {
-        return Err(AppError::Forbidden("Commenting is disabled on this review link".into()));
+        return Err(AppError::Forbidden(
+            "Commenting is disabled on this review link".into(),
+        ));
     }
     let org_id = link.req_str("organization_id")?;
     let body: PublicReviewCommentReq = req.json()?;
@@ -2288,7 +2359,9 @@ pub async fn public_review_decision(
 ) -> Result<ApiResponse, AppError> {
     let link = load_valid_review_link(services, token).await?;
     if !link.get_bool("allow_approval") {
-        return Err(AppError::Forbidden("Approvals are disabled on this review link".into()));
+        return Err(AppError::Forbidden(
+            "Approvals are disabled on this review link".into(),
+        ));
     }
     let org_id = link.req_str("organization_id")?;
     let body: PublicReviewDecisionReq = req.json()?;
@@ -2371,5 +2444,7 @@ pub async fn public_review_decision(
         .await?
         .ok_or_else(|| AppError::NotFound("Post not found".into()))?;
 
-    Ok(ApiResponse::ok(&json!({ "post": PostDto::from_row(&row)? })))
+    Ok(ApiResponse::ok(
+        &json!({ "post": PostDto::from_row(&row)? }),
+    ))
 }

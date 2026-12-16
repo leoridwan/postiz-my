@@ -15,11 +15,13 @@ use url::{Host, Url};
 pub fn validate_outbound_url(raw_url: &str, allow_http_local: bool) -> Result<Url, AppError> {
     let trimmed = raw_url.trim();
     if trimmed.is_empty() || trimmed.len() > 2048 {
-        return Err(AppError::BadRequest("URL is empty or exceeds 2048 characters".into()));
+        return Err(AppError::BadRequest(
+            "URL is empty or exceeds 2048 characters".into(),
+        ));
     }
 
-    let parsed = Url::parse(trimmed)
-        .map_err(|e| AppError::BadRequest(format!("Invalid URL: {e}")))?;
+    let parsed =
+        Url::parse(trimmed).map_err(|e| AppError::BadRequest(format!("Invalid URL: {e}")))?;
 
     match parsed.scheme() {
         "https" => {}
@@ -52,20 +54,19 @@ pub fn validate_outbound_url(raw_url: &str, allow_http_local: bool) -> Result<Ur
             if d.is_empty() {
                 return Err(AppError::BadRequest("URL host cannot be empty".into()));
             }
-            if !allow_http_local {
-                if d == "localhost"
+            if !allow_http_local
+                && (d == "localhost"
                     || d.ends_with(".localhost")
                     || d.ends_with(".local")
                     || d.ends_with(".internal")
                     || d.ends_with(".localdomain")
                     || d == "metadata.google.internal"
                     || d == "metadata"
-                    || d == "instance-data"
-                {
-                    return Err(AppError::BadRequest(format!(
-                        "Outbound requests to internal/local host '{domain}' are blocked"
-                    )));
-                }
+                    || d == "instance-data")
+            {
+                return Err(AppError::BadRequest(format!(
+                    "Outbound requests to internal/local host '{domain}' are blocked"
+                )));
             }
             // Reject domains that parse directly as IP addresses if someone bypassed host parsing
             if let Ok(ip) = d.parse::<IpAddr>() {
@@ -175,7 +176,9 @@ pub fn validate_storage_key(key: &str) -> Result<(), AppError> {
     }
 
     let Some((uuid_part, ext_part)) = key.split_once('.') else {
-        return Err(AppError::BadRequest("Storage key must have UUID.ext format".into()));
+        return Err(AppError::BadRequest(
+            "Storage key must have UUID.ext format".into(),
+        ));
     };
 
     // Reject multiple dots
@@ -187,22 +190,30 @@ pub fn validate_storage_key(key: &str) -> Result<(), AppError> {
         .bytes()
         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
     {
-        return Err(AppError::BadRequest("Invalid characters in storage key extension".into()));
+        return Err(AppError::BadRequest(
+            "Invalid characters in storage key extension".into(),
+        ));
     }
 
     let bytes = uuid_part.as_bytes();
     if bytes.len() != 36 {
-        return Err(AppError::BadRequest("Storage key prefix must be a 36-char UUID".into()));
+        return Err(AppError::BadRequest(
+            "Storage key prefix must be a 36-char UUID".into(),
+        ));
     }
 
     for (i, &b) in bytes.iter().enumerate() {
         let is_hyphen_pos = matches!(i, 8 | 13 | 18 | 23);
         if is_hyphen_pos {
             if b != b'-' {
-                return Err(AppError::BadRequest("Invalid UUID format in storage key".into()));
+                return Err(AppError::BadRequest(
+                    "Invalid UUID format in storage key".into(),
+                ));
             }
         } else if !(b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
-            return Err(AppError::BadRequest("Invalid UUID hex char in storage key".into()));
+            return Err(AppError::BadRequest(
+                "Invalid UUID hex char in storage key".into(),
+            ));
         }
     }
 
@@ -326,7 +337,10 @@ impl Role {
     }
 
     pub fn can_schedule_direct(self) -> bool {
-        matches!(self, Role::Owner | Role::Admin | Role::Editor | Role::Approver)
+        matches!(
+            self,
+            Role::Owner | Role::Admin | Role::Editor | Role::Approver
+        )
     }
 
     pub fn can_edit_posts(self) -> bool {
@@ -424,7 +438,11 @@ mod tests {
         assert!(Role::can_assign_role(Role::Admin, Role::Editor));
         assert!(!Role::can_assign_role(Role::Admin, Role::Owner));
         assert!(!Role::can_assign_role(Role::Editor, Role::Viewer));
-        assert!(!Role::can_modify_member(Role::Admin, Role::Owner, Role::Viewer));
+        assert!(!Role::can_modify_member(
+            Role::Admin,
+            Role::Owner,
+            Role::Viewer
+        ));
         assert!(Role::Approver.can_approve_posts());
         assert!(!Role::Editor.can_approve_posts());
         assert!(Role::Editor.can_schedule_direct());
@@ -435,7 +453,8 @@ mod tests {
 
     #[test]
     fn html_sanitizer_strips_scripts_and_tags() {
-        let dirty = r#"<p>Hello <b>world</b><script>alert("xss")</script></p><iframe src="x"></iframe>"#;
+        let dirty =
+            r#"<p>Hello <b>world</b><script>alert("xss")</script></p><iframe src="x"></iframe>"#;
         assert_eq!(strip_dangerous_html(dirty), "Hello world");
     }
 }

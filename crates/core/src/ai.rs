@@ -91,7 +91,13 @@ pub async fn resolve_ai_config(services: &AppServices, org_id: &str) -> Result<A
             .and_then(|v| v.as_str())
             .filter(|s| !s.trim().is_empty())
             .map(|s| s.trim().trim_end_matches('/').to_string())
-            .unwrap_or_else(|| services.config.ai_base_url.trim_end_matches('/').to_string());
+            .unwrap_or_else(|| {
+                services
+                    .config
+                    .ai_base_url
+                    .trim_end_matches('/')
+                    .to_string()
+            });
 
         let model = extra
             .get("model")
@@ -122,7 +128,11 @@ pub async fn resolve_ai_config(services: &AppServices, org_id: &str) -> Result<A
         .or_else(|| services.config.env_var("GROQ_API_KEY"))
         .or_else(|| services.config.env_var("GEMINI_API_KEY"))
     {
-        let base_url = services.config.ai_base_url.trim_end_matches('/').to_string();
+        let base_url = services
+            .config
+            .ai_base_url
+            .trim_end_matches('/')
+            .to_string();
         return Ok(AiConfig {
             api_key: key,
             provider_label: infer_provider_label(&base_url),
@@ -193,13 +203,13 @@ async fn call_chat_completions(
     let text = body
         .pointer("/choices/0/message/content")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| AppError::External("AI provider response missing choices[0].message.content".into()))?
+        .ok_or_else(|| {
+            AppError::External("AI provider response missing choices[0].message.content".into())
+        })?
         .trim()
         .to_string();
 
-    let tokens = body
-        .pointer("/usage/total_tokens")
-        .and_then(|v| v.as_i64());
+    let tokens = body.pointer("/usage/total_tokens").and_then(|v| v.as_i64());
 
     Ok((text, tokens))
 }
@@ -331,7 +341,13 @@ pub async fn copilot_chat(
     } else {
         channels
             .iter()
-            .filter_map(|r| Some(format!("{} ({})", r.get_str("name")?, r.get_str("provider_id")?)))
+            .filter_map(|r| {
+                Some(format!(
+                    "{} ({})",
+                    r.get_str("name")?,
+                    r.get_str("provider_id")?
+                ))
+            })
             .collect::<Vec<_>>()
             .join(", ")
     };
@@ -361,7 +377,8 @@ pub async fn copilot_chat(
         }
     }
 
-    let (assistant_text, tokens_used) = call_chat_completions(services, &cfg, messages, 0.7).await?;
+    let (assistant_text, tokens_used) =
+        call_chat_completions(services, &cfg, messages, 0.7).await?;
     let assistant_ts = services.clock.now_rfc3339();
     let assistant_msg_id = new_uuid_v7(services.clock.now_unix() * 1000 + 1);
 

@@ -43,7 +43,11 @@ pub async fn overview(
         .chars()
         .take(10)
         .collect::<String>();
-    let integration_filter = req.query.get("integration_id").filter(|s| !s.is_empty()).cloned();
+    let integration_filter = req
+        .query
+        .get("integration_id")
+        .filter(|s| !s.is_empty())
+        .cloned();
 
     let mut snap_sql = String::from(
         "SELECT a.snapshot_date, a.post_id, a.impressions, a.reach, a.likes, a.comments, a.shares, \
@@ -54,7 +58,10 @@ pub async fn overview(
          JOIN integrations i ON i.id = a.integration_id \
          WHERE a.organization_id = ? AND a.snapshot_date >= ?",
     );
-    let mut params = vec![DbValue::from(ctx.org_id.clone()), DbValue::from(since_date.clone())];
+    let mut params = vec![
+        DbValue::from(ctx.org_id.clone()),
+        DbValue::from(since_date.clone()),
+    ];
     if let Some(ref iid) = integration_filter {
         snap_sql.push_str(" AND a.integration_id = ?");
         params.push(DbValue::from(iid.clone()));
@@ -191,32 +198,36 @@ pub async fn overview(
 
     let series: Vec<Value> = by_date
         .into_iter()
-        .map(|(date, (impressions, reach, engagements, followers, clicks))| {
-            json!({
-                "date": date,
-                "impressions": impressions,
-                "reach": reach,
-                "engagements": engagements,
-                "engagement": engagements,
-                "followers": followers,
-                "clicks": clicks,
-            })
-        })
+        .map(
+            |(date, (impressions, reach, engagements, followers, clicks))| {
+                json!({
+                    "date": date,
+                    "impressions": impressions,
+                    "reach": reach,
+                    "engagements": engagements,
+                    "engagement": engagements,
+                    "followers": followers,
+                    "clicks": clicks,
+                })
+            },
+        )
         .collect();
 
     let by_platform_vec: Vec<Value> = by_platform
         .into_iter()
-        .map(|(provider_id, (impressions, reach, engagements, followers, posts))| {
-            json!({
-                "provider_id": provider_id,
-                "impressions": impressions,
-                "reach": reach,
-                "engagements": engagements,
-                "engagement": engagements,
-                "followers": followers,
-                "posts": posts,
-            })
-        })
+        .map(
+            |(provider_id, (impressions, reach, engagements, followers, posts))| {
+                json!({
+                    "provider_id": provider_id,
+                    "impressions": impressions,
+                    "reach": reach,
+                    "engagements": engagements,
+                    "engagement": engagements,
+                    "followers": followers,
+                    "posts": posts,
+                })
+            },
+        )
         .collect();
 
     let top_posts: Vec<Value> = pub_rows
@@ -352,6 +363,10 @@ async fn export_csv(
         .collect();
 
     let csv = export_analytics_csv(&csv_rows);
-    Ok(ApiResponse::bytes(200, "text/csv; charset=utf-8", csv.into_bytes())
-        .with_header("content-disposition", "attachment; filename=\"postiz-analytics.csv\""))
+    Ok(
+        ApiResponse::bytes(200, "text/csv; charset=utf-8", csv.into_bytes()).with_header(
+            "content-disposition",
+            "attachment; filename=\"postiz-analytics.csv\"",
+        ),
+    )
 }

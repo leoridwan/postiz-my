@@ -41,7 +41,10 @@ fn map_net_err(err: crate::ports::AppError) -> ProviderError {
     }
 }
 
-fn bot_token(rt: &ProviderRuntime<'_>, ctx: Option<&IntegrationContext>) -> Result<String, ProviderError> {
+fn bot_token(
+    rt: &ProviderRuntime<'_>,
+    ctx: Option<&IntegrationContext>,
+) -> Result<String, ProviderError> {
     if let Some(c) = ctx {
         if let Some(t) = c
             .metadata
@@ -75,9 +78,8 @@ fn validate_webhook_url(raw: &str) -> Result<String, ProviderError> {
         raw_body: String::new(),
     })?;
     let host = parsed.host_str().unwrap_or("");
-    let valid_host = host == "discord.com"
-        || host == "discordapp.com"
-        || host.ends_with(".discord.com");
+    let valid_host =
+        host == "discord.com" || host == "discordapp.com" || host.ends_with(".discord.com");
     if parsed.scheme() != "https" || !valid_host || !parsed.path().contains("/webhooks/") {
         return Err(ProviderError::Fatal {
             provider: PROVIDER_ID,
@@ -312,7 +314,11 @@ impl SocialProvider for DiscordProvider {
                 .await
                 .map_err(map_net_err)?;
             if resp.status >= 400 {
-                return Err(self.classify_error(resp.status, &resp.text(), resp.retry_after_secs()));
+                return Err(self.classify_error(
+                    resp.status,
+                    &resp.text(),
+                    resp.retry_after_secs(),
+                ));
             }
             let val = resp.json().unwrap_or_default();
             let hook_id = val
@@ -505,8 +511,7 @@ impl SocialProvider for DiscordProvider {
                 extra["thread_name"] = json!(tn);
             }
             let url = format!("{hook_url}?wait=true");
-            let req =
-                build_discord_message_request(rt, url, None, post, Some(&extra)).await?;
+            let req = build_discord_message_request(rt, url, None, post, Some(&extra)).await?;
             let resp = rt.http.send(req).await.map_err(map_net_err)?;
             if resp.status >= 400 {
                 return Err(self.classify_error(

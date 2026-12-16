@@ -240,7 +240,9 @@ pub async fn handle_public_v1(
         ("GET", "/public/v1/posts") => posts::list_posts(services, ctx, req).await,
         ("POST", "/public/v1/posts") => posts::create_posts(services, ctx, req).await,
         ("GET", "/public/v1/media") => media::list_media(services, ctx, req).await,
-        ("POST", "/public/v1/media/from-url") => media::import_media_from_url(services, ctx, req).await,
+        ("POST", "/public/v1/media/from-url") => {
+            media::import_media_from_url(services, ctx, req).await
+        }
         ("GET", "/public/v1/analytics/overview") => analytics::overview(services, ctx, req).await,
         _ => {
             if let Some(id) = path.strip_prefix("/public/v1/posts/") {

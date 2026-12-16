@@ -176,11 +176,7 @@ pub fn detect_facet_spans(text: &str) -> Vec<RawFacetSpan> {
     facets
 }
 
-async fn resolve_facets_json(
-    rt: &ProviderRuntime<'_>,
-    pds: &str,
-    text: &str,
-) -> Vec<Value> {
+async fn resolve_facets_json(rt: &ProviderRuntime<'_>, pds: &str, text: &str) -> Vec<Value> {
     let spans = detect_facet_spans(text);
     let mut out = Vec::new();
     for span in spans {
@@ -330,7 +326,11 @@ async fn build_and_publish(
         let service_token = sa_resp
             .json()
             .ok()
-            .and_then(|v| v.get("token").and_then(|t| t.as_str()).map(|s| s.to_string()))
+            .and_then(|v| {
+                v.get("token")
+                    .and_then(|t| t.as_str())
+                    .map(|s| s.to_string())
+            })
             .ok_or_else(|| ProviderError::Fatal {
                 provider: PROVIDER_ID,
                 message: "Bluesky getServiceAuth missing token".into(),
@@ -375,14 +375,14 @@ async fn build_and_publish(
             record["embed"] = embed;
             return create_post_record(provider, rt, ctx, &pds, record).await;
         }
-        let job_id = js
-            .get("jobId")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| ProviderError::Fatal {
-                provider: PROVIDER_ID,
-                message: "Bluesky uploadVideo missing jobStatus.jobId".into(),
-                raw_body: up_resp.text(),
-            })?;
+        let job_id =
+            js.get("jobId")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| ProviderError::Fatal {
+                    provider: PROVIDER_ID,
+                    message: "Bluesky uploadVideo missing jobStatus.jobId".into(),
+                    raw_body: up_resp.text(),
+                })?;
         return Ok(PublishOutcome::Pending {
             pending_data: json!({
                 "pds": pds,
@@ -546,9 +546,7 @@ impl SocialProvider for BlueskyProvider {
             .map(|s| s.to_string())
             .unwrap_or_else(|| format!("Bluesky ATProto error (HTTP {status})"));
 
-        if status == 401
-            || matches!(err_code, "ExpiredToken" | "InvalidToken" | "AuthMissing")
-        {
+        if status == 401 || matches!(err_code, "ExpiredToken" | "InvalidToken" | "AuthMissing") {
             return ProviderError::RefreshNeeded {
                 provider: PROVIDER_ID,
                 message,
@@ -675,7 +673,11 @@ impl SocialProvider for BlueskyProvider {
             "{PUBLIC_APPVIEW}/xrpc/app.bsky.actor.getProfile?actor={}",
             urlencoding::encode(&did)
         );
-        if let Ok(pr) = rt.http.send(HttpRequest::new(HttpMethod::Get, prof_url)).await {
+        if let Ok(pr) = rt
+            .http
+            .send(HttpRequest::new(HttpMethod::Get, prof_url))
+            .await
+        {
             if pr.status < 400 {
                 if let Ok(pv) = pr.json() {
                     if let Some(dn) = pv
@@ -845,14 +847,15 @@ impl SocialProvider for BlueskyProvider {
             .get("pds")
             .and_then(|v| v.as_str())
             .unwrap_or(DEFAULT_PDS);
-        let mut record = pending_data
-            .get("record")
-            .cloned()
-            .ok_or_else(|| ProviderError::Fatal {
-                provider: PROVIDER_ID,
-                message: "Missing record in Bluesky finalize_post".into(),
-                raw_body: pending_data.to_string(),
-            })?;
+        let mut record =
+            pending_data
+                .get("record")
+                .cloned()
+                .ok_or_else(|| ProviderError::Fatal {
+                    provider: PROVIDER_ID,
+                    message: "Missing record in Bluesky finalize_post".into(),
+                    raw_body: pending_data.to_string(),
+                })?;
         let blob = pending_data
             .get("video_blob")
             .cloned()

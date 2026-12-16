@@ -183,7 +183,9 @@ async fn create_webhook(
     let id = services.new_id();
     let now = services.now_rfc3339();
     let secret_enc = match body.secret.as_deref() {
-        Some(s) if !s.trim().is_empty() => Some(encrypt_secret(&services.config.master_key, s.trim())?),
+        Some(s) if !s.trim().is_empty() => {
+            Some(encrypt_secret(&services.config.master_key, s.trim())?)
+        }
         _ => None,
     };
 
@@ -212,7 +214,9 @@ async fn create_webhook(
         .await?
         .ok_or_else(|| AppError::Internal("Failed to load webhook".into()))?;
 
-    Ok(ApiResponse::created(&json!({ "webhook": WebhookDto::from_row(&row)? })))
+    Ok(ApiResponse::created(
+        &json!({ "webhook": WebhookDto::from_row(&row)? }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -251,7 +255,9 @@ async fn update_webhook(
         verify_integrations_in_org(services, ctx, iids).await?;
     }
     let secret_enc = match body.secret.as_deref() {
-        Some(s) if !s.trim().is_empty() => Some(encrypt_secret(&services.config.master_key, s.trim())?),
+        Some(s) if !s.trim().is_empty() => {
+            Some(encrypt_secret(&services.config.master_key, s.trim())?)
+        }
         _ => None,
     };
     let name = body
@@ -294,11 +300,16 @@ async fn update_webhook(
 
     let row = services
         .db
-        .query_one("SELECT * FROM webhooks WHERE id = ? AND organization_id = ?", &[DbValue::from(id), DbValue::from(ctx.org_id.clone())])
+        .query_one(
+            "SELECT * FROM webhooks WHERE id = ? AND organization_id = ?",
+            &[DbValue::from(id), DbValue::from(ctx.org_id.clone())],
+        )
         .await?
         .ok_or_else(|| AppError::NotFound("Webhook not found".into()))?;
 
-    Ok(ApiResponse::ok(&json!({ "webhook": WebhookDto::from_row(&row)? })))
+    Ok(ApiResponse::ok(
+        &json!({ "webhook": WebhookDto::from_row(&row)? }),
+    ))
 }
 
 async fn delete_webhook(
@@ -314,7 +325,11 @@ async fn delete_webhook(
         .db
         .execute(
             "UPDATE webhooks SET deleted_at = ? WHERE id = ? AND organization_id = ?",
-            &[DbValue::from(now), DbValue::from(id), DbValue::from(ctx.org_id.clone())],
+            &[
+                DbValue::from(now),
+                DbValue::from(id),
+                DbValue::from(ctx.org_id.clone()),
+            ],
         )
         .await?;
     Ok(ApiResponse::ok(&json!({ "ok": true })))
@@ -373,7 +388,9 @@ async fn test_webhook(
             "delivered_at": services.now_rfc3339(),
         }),
     };
-    Ok(ApiResponse::ok(&json!({ "ok": delivered, "delivery": delivery_json })))
+    Ok(ApiResponse::ok(
+        &json!({ "ok": delivered, "delivery": delivery_json }),
+    ))
 }
 
 async fn list_webhook_deliveries(
@@ -409,7 +426,10 @@ async fn list_webhook_deliveries(
 // RSS AutoPosts
 // =============================================================================
 
-async fn list_autoposts(services: &AppServices, ctx: &AuthContext) -> Result<ApiResponse, AppError> {
+async fn list_autoposts(
+    services: &AppServices,
+    ctx: &AuthContext,
+) -> Result<ApiResponse, AppError> {
     let rows = services
         .db
         .query(
@@ -487,7 +507,10 @@ async fn create_autopost(
     validate_outbound_url(&body.feed_url, !services.config.is_production())?;
     verify_integrations_in_org(services, ctx, &body.integration_ids).await?;
     let target_state = body.target_state.to_ascii_uppercase();
-    if !matches!(target_state.as_str(), "QUEUE" | "DRAFT" | "PENDING_APPROVAL") {
+    if !matches!(
+        target_state.as_str(),
+        "QUEUE" | "DRAFT" | "PENDING_APPROVAL"
+    ) {
         return Err(AppError::BadRequest("Invalid target_state".into()));
     }
 
@@ -525,7 +548,9 @@ async fn create_autopost(
         .query_one("SELECT * FROM autoposts WHERE id = ?", &[DbValue::from(id)])
         .await?
         .ok_or_else(|| AppError::Internal("Failed to load autopost".into()))?;
-    Ok(ApiResponse::created(&json!({ "autopost": autopost_row_to_json(row) })))
+    Ok(ApiResponse::created(
+        &json!({ "autopost": autopost_row_to_json(row) }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -598,17 +623,34 @@ async fn update_autopost(
              active = COALESCE(?, active) \
              WHERE id = ? AND organization_id = ? AND deleted_at IS NULL",
             &[
-                DbValue::from(body.title.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())),
-                DbValue::from(body.feed_url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())),
+                DbValue::from(
+                    body.title
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty()),
+                ),
+                DbValue::from(
+                    body.feed_url
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty()),
+                ),
                 DbValue::from(template),
-                DbValue::from(body.include_keywords.map(|v| serde_json::to_string(&v).unwrap_or_else(|_| "[]".into()))),
-                DbValue::from(body.exclude_keywords.map(|v| serde_json::to_string(&v).unwrap_or_else(|_| "[]".into()))),
+                DbValue::from(
+                    body.include_keywords
+                        .map(|v| serde_json::to_string(&v).unwrap_or_else(|_| "[]".into())),
+                ),
+                DbValue::from(
+                    body.exclude_keywords
+                        .map(|v| serde_json::to_string(&v).unwrap_or_else(|_| "[]".into())),
+                ),
                 DbValue::from(body.max_per_day.map(|m| m.clamp(1, 50))),
                 DbValue::from(target_state),
                 DbValue::from(body.on_slot),
                 DbValue::from(body.add_picture),
                 DbValue::from(body.ai_rewrite),
-                DbValue::from(body.integration_ids.map(|v| serde_json::to_string(&v).unwrap_or_else(|_| "[]".into()))),
+                DbValue::from(
+                    body.integration_ids
+                        .map(|v| serde_json::to_string(&v).unwrap_or_else(|_| "[]".into())),
+                ),
                 DbValue::from(body.active),
                 DbValue::from(id),
                 DbValue::from(ctx.org_id.clone()),
@@ -618,10 +660,15 @@ async fn update_autopost(
 
     let row = services
         .db
-        .query_one("SELECT * FROM autoposts WHERE id = ? AND organization_id = ?", &[DbValue::from(id), DbValue::from(ctx.org_id.clone())])
+        .query_one(
+            "SELECT * FROM autoposts WHERE id = ? AND organization_id = ?",
+            &[DbValue::from(id), DbValue::from(ctx.org_id.clone())],
+        )
         .await?
         .ok_or_else(|| AppError::NotFound("AutoPost not found".into()))?;
-    Ok(ApiResponse::ok(&json!({ "autopost": autopost_row_to_json(row) })))
+    Ok(ApiResponse::ok(
+        &json!({ "autopost": autopost_row_to_json(row) }),
+    ))
 }
 
 async fn delete_autopost(
@@ -637,7 +684,11 @@ async fn delete_autopost(
         .db
         .execute(
             "UPDATE autoposts SET deleted_at = ? WHERE id = ? AND organization_id = ?",
-            &[DbValue::from(now), DbValue::from(id), DbValue::from(ctx.org_id.clone())],
+            &[
+                DbValue::from(now),
+                DbValue::from(id),
+                DbValue::from(ctx.org_id.clone()),
+            ],
         )
         .await?;
     Ok(ApiResponse::ok(&json!({ "ok": true })))
@@ -661,10 +712,16 @@ async fn test_autopost_feed(
 
     let resp = services
         .http
-        .send(HttpRequest::new(HttpMethod::Get, body.feed_url.trim()).header("User-Agent", "postiz-my-rss/1.0"))
+        .send(
+            HttpRequest::new(HttpMethod::Get, body.feed_url.trim())
+                .header("User-Agent", "postiz-my-rss/1.0"),
+        )
         .await?;
     if resp.status >= 400 {
-        return Err(AppError::BadRequest(format!("Feed returned HTTP {}", resp.status)));
+        return Err(AppError::BadRequest(format!(
+            "Feed returned HTTP {}",
+            resp.status
+        )));
     }
     let items = parse_feed_xml(&resp.text())?;
     Ok(ApiResponse::ok(&json!({
@@ -691,7 +748,9 @@ async fn run_autopost_now(
         .await?
         .ok_or_else(|| AppError::NotFound("AutoPost not found".into()))?;
     let created = process_poll_autopost(services, id).await?;
-    Ok(ApiResponse::ok(&json!({ "ok": true, "created_posts": created })))
+    Ok(ApiResponse::ok(
+        &json!({ "ok": true, "created_posts": created }),
+    ))
 }
 
 // =============================================================================
@@ -778,9 +837,21 @@ async fn create_automation(
     verify_integrations_in_org(services, ctx, &body.channel_ids).await?;
     let id = services.new_id();
     let now = services.now_rfc3339();
-    let trigger_val = if body.trigger.is_null() { json!({}) } else { body.trigger };
-    let replies_val = if body.replies.is_null() { json!([]) } else { body.replies };
-    let dms_val = if body.dms.is_null() { json!([]) } else { body.dms };
+    let trigger_val = if body.trigger.is_null() {
+        json!({})
+    } else {
+        body.trigger
+    };
+    let replies_val = if body.replies.is_null() {
+        json!([])
+    } else {
+        body.replies
+    };
+    let dms_val = if body.dms.is_null() {
+        json!([])
+    } else {
+        body.dms
+    };
     services
         .db
         .execute(
@@ -841,12 +912,35 @@ async fn update_automation(
              active = COALESCE(?, active) \
              WHERE id = ? AND organization_id = ? AND deleted_at IS NULL",
             &[
-                DbValue::from(body.name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())),
-                DbValue::from(body.platform.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())),
+                DbValue::from(
+                    body.name
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty()),
+                ),
+                DbValue::from(
+                    body.platform
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty()),
+                ),
                 DbValue::from(body.trigger.map(|v| v.to_string())),
-                DbValue::from(body.replies.map(|v| if v.is_null() { "[]".into() } else { v.to_string() })),
-                DbValue::from(body.dms.map(|v| if v.is_null() { "[]".into() } else { v.to_string() })),
-                DbValue::from(body.channel_ids.map(|v| serde_json::to_string(&v).unwrap_or_else(|_| "[]".into()))),
+                DbValue::from(body.replies.map(|v| {
+                    if v.is_null() {
+                        "[]".into()
+                    } else {
+                        v.to_string()
+                    }
+                })),
+                DbValue::from(body.dms.map(|v| {
+                    if v.is_null() {
+                        "[]".into()
+                    } else {
+                        v.to_string()
+                    }
+                })),
+                DbValue::from(
+                    body.channel_ids
+                        .map(|v| serde_json::to_string(&v).unwrap_or_else(|_| "[]".into())),
+                ),
                 DbValue::from(body.active),
                 DbValue::from(id),
                 DbValue::from(ctx.org_id.clone()),
@@ -861,7 +955,9 @@ async fn update_automation(
         )
         .await?
         .ok_or_else(|| AppError::NotFound("Automation not found".into()))?;
-    Ok(ApiResponse::ok(&json!({ "automation": automation_row_to_json(row) })))
+    Ok(ApiResponse::ok(
+        &json!({ "automation": automation_row_to_json(row) }),
+    ))
 }
 
 async fn delete_automation(
@@ -877,7 +973,11 @@ async fn delete_automation(
         .db
         .execute(
             "UPDATE automations SET deleted_at = ? WHERE id = ? AND organization_id = ?",
-            &[DbValue::from(now), DbValue::from(id), DbValue::from(ctx.org_id.clone())],
+            &[
+                DbValue::from(now),
+                DbValue::from(id),
+                DbValue::from(ctx.org_id.clone()),
+            ],
         )
         .await?;
     Ok(ApiResponse::ok(&json!({ "ok": true })))
@@ -967,7 +1067,7 @@ async fn create_plug(
     }
     let body: PlugReq = req.json()?;
     // C-4: Verify integration belongs to ctx.org_id and passes customer ACL before upserting plug
-    verify_integrations_in_org(services, ctx, &[body.integration_id.clone()]).await?;
+    verify_integrations_in_org(services, ctx, std::slice::from_ref(&body.integration_id)).await?;
 
     let id = services.new_id();
     let now = services.now_rfc3339();

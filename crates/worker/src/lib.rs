@@ -52,7 +52,11 @@ fn db_value_to_js(v: &DbValue) -> JsValue {
 
 #[async_trait(?Send)]
 impl Database for D1DatabaseAdapter {
-    async fn query(&self, sql: &str, params: &[DbValue]) -> std::result::Result<Vec<DbRow>, AppError> {
+    async fn query(
+        &self,
+        sql: &str,
+        params: &[DbValue],
+    ) -> std::result::Result<Vec<DbRow>, AppError> {
         let js_params: Vec<JsValue> = params.iter().map(db_value_to_js).collect();
         let stmt = self
             .db
@@ -285,7 +289,9 @@ impl HttpClient for WorkerHttpClient {
                     let _ = headers.set("Content-Type", "application/x-www-form-urlencoded");
                     let encoded: String = pairs
                         .iter()
-                        .map(|(k, v)| format!("{}={}", urlencoding::encode(k), urlencoding::encode(v)))
+                        .map(|(k, v)| {
+                            format!("{}={}", urlencoding::encode(k), urlencoding::encode(v))
+                        })
                         .collect::<Vec<_>>()
                         .join("&");
                     init.with_body(Some(JsValue::from_str(&encoded)));
@@ -319,7 +325,9 @@ impl HttpClient for WorkerHttpClient {
                         }
                         if let Some(ref ct) = p.content_type {
                             let safe_ct = sanitize_mime_param(ct);
-                            buf.extend_from_slice(format!("Content-Type: {safe_ct}\r\n").as_bytes());
+                            buf.extend_from_slice(
+                                format!("Content-Type: {safe_ct}\r\n").as_bytes(),
+                            );
                         }
                         buf.extend_from_slice(b"\r\n");
                         buf.extend_from_slice(&p.data);
@@ -360,10 +368,12 @@ impl HttpClient for WorkerHttpClient {
                     validate_outbound_url(next.as_str(), self.allow_http_local)?;
                     // Drop Authorization header when redirecting across origins
                     if base.origin() != next.origin() {
-                        current_headers
-                            .retain(|(k, _)| !k.eq_ignore_ascii_case("authorization"));
+                        current_headers.retain(|(k, _)| !k.eq_ignore_ascii_case("authorization"));
                     }
-                    if status == 303 || ((status == 301 || status == 302) && matches!(current_method, HttpMethod::Post)) {
+                    if status == 303
+                        || ((status == 301 || status == 302)
+                            && matches!(current_method, HttpMethod::Post))
+                    {
                         current_method = HttpMethod::Get;
                         current_body = HttpBody::Empty;
                     }
@@ -452,7 +462,8 @@ fn build_services(env: &Env) -> std::result::Result<AppServices, AppError> {
         .bucket("MEDIA_BUCKET")
         .map_err(|e| AppError::Storage(format!("Missing R2 binding 'MEDIA_BUCKET': {e}")))?;
 
-    let app_url = get_env_str(env, "APP_URL").unwrap_or_else(|| "https://postiz.example.com".into());
+    let app_url =
+        get_env_str(env, "APP_URL").unwrap_or_else(|| "https://postiz.example.com".into());
     let media_public_url = get_env_str(env, "MEDIA_PUBLIC_URL");
     let environment = get_env_str(env, "ENVIRONMENT").unwrap_or_else(|| "production".into());
     let registration_enabled = get_env_str(env, "REGISTRATION_ENABLED")
@@ -613,7 +624,10 @@ async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response> {
             let _ = h.set("x-content-type-options", "nosniff");
             let _ = h.set("x-frame-options", "DENY");
             let _ = h.set("referrer-policy", "strict-origin-when-cross-origin");
-            let _ = h.set("permissions-policy", "camera=(), microphone=(), geolocation=()");
+            let _ = h.set(
+                "permissions-policy",
+                "camera=(), microphone=(), geolocation=()",
+            );
             if is_html {
                 let _ = h.set(
                     "content-security-policy",
@@ -668,11 +682,7 @@ async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
 }
 
 #[event(queue)]
-async fn queue(
-    message_batch: MessageBatch<QueueMessage>,
-    env: Env,
-    _ctx: Context,
-) -> Result<()> {
+async fn queue(message_batch: MessageBatch<QueueMessage>, env: Env, _ctx: Context) -> Result<()> {
     console_error_panic_hook::set_once();
     let services = match build_services(&env) {
         Ok(s) => s,

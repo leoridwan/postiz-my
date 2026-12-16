@@ -9,7 +9,9 @@
 
 use crate::ports::{AppError, DbRow};
 use crate::security::strip_dangerous_html;
-use chrono::{DateTime, Datelike, Duration, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
+use chrono::{
+    DateTime, Datelike, Duration, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc,
+};
 use chrono_tz::Tz;
 use quick_xml::events::Event;
 use quick_xml::Reader;
@@ -119,10 +121,9 @@ pub fn next_occurrence(
     } else if upper == "MONTHLY" {
         ("MONTHLY", 1)
     } else if let Some(rest) = upper.strip_prefix("EVERY_N_DAYS:") {
-        let n: u32 = rest
-            .trim()
-            .parse()
-            .map_err(|_| AppError::BadRequest(format!("Invalid recurrence interval in '{rule}'")))?;
+        let n: u32 = rest.trim().parse().map_err(|_| {
+            AppError::BadRequest(format!("Invalid recurrence interval in '{rule}'"))
+        })?;
         if n == 0 || n > 365 {
             return Err(AppError::BadRequest(
                 "EVERY_N_DAYS interval must be between 1 and 365".into(),
@@ -167,7 +168,9 @@ pub fn next_occurrence(
             let next_date = local_naive
                 .date()
                 .checked_add_months(Months::new(interval))
-                .ok_or_else(|| AppError::BadRequest("Date overflow computing next monthly occurrence".into()))?;
+                .ok_or_else(|| {
+                    AppError::BadRequest("Date overflow computing next monthly occurrence".into())
+                })?;
             NaiveDateTime::new(next_date, local_naive.time())
         }
         other => {
@@ -202,9 +205,18 @@ pub fn find_next_slot(
     let mut slots: Vec<PostingSlot> = serde_json::from_str(posting_times_json).unwrap_or_default();
     if slots.is_empty() {
         slots = vec![
-            PostingSlot { time: 480, day: None },
-            PostingSlot { time: 720, day: None },
-            PostingSlot { time: 1080, day: None },
+            PostingSlot {
+                time: 480,
+                day: None,
+            },
+            PostingSlot {
+                time: 720,
+                day: None,
+            },
+            PostingSlot {
+                time: 1080,
+                day: None,
+            },
         ];
     }
     slots.sort_by_key(|s| s.time);
@@ -316,10 +328,8 @@ pub fn append_utm_params(text: &str, utm: &UtmParams) -> String {
             }
             let raw_url = &text[i..end];
             if let Ok(mut parsed) = Url::parse(raw_url) {
-                let existing_keys: Vec<String> = parsed
-                    .query_pairs()
-                    .map(|(k, _)| k.into_owned())
-                    .collect();
+                let existing_keys: Vec<String> =
+                    parsed.query_pairs().map(|(k, _)| k.into_owned()).collect();
                 {
                     let mut qp = parsed.query_pairs_mut();
                     for (k, v) in &pairs {
@@ -443,9 +453,7 @@ pub fn parse_bulk_csv(csv_text: &str, timezone_name: &str) -> Result<ParsedBulkC
         .collect();
 
     let find_col = |aliases: &[&str]| -> Option<usize> {
-        headers
-            .iter()
-            .position(|h| aliases.iter().any(|a| h == a))
+        headers.iter().position(|h| aliases.iter().any(|a| h == a))
     };
 
     let idx_content = find_col(&["content", "message", "text", "body", "caption"]);
@@ -481,7 +489,11 @@ pub fn parse_bulk_csv(csv_text: &str, timezone_name: &str) -> Result<ParsedBulkC
 
         let title = {
             let t = get(idx_title);
-            if t.is_empty() { None } else { Some(t) }
+            if t.is_empty() {
+                None
+            } else {
+                Some(t)
+            }
         };
 
         let raw_date = get(idx_date);
@@ -518,7 +530,7 @@ pub fn parse_bulk_csv(csv_text: &str, timezone_name: &str) -> Result<ParsedBulkC
         };
 
         let split_list = |raw: String| -> Vec<String> {
-            raw.split(|c| c == '|' || c == ';')
+            raw.split(['|', ';'])
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect()
@@ -534,7 +546,9 @@ pub fn parse_bulk_csv(csv_text: &str, timezone_name: &str) -> Result<ParsedBulkC
             } else if matches!(s.as_str(), "DRAFT" | "QUEUE" | "PENDING_APPROVAL") {
                 Some(s)
             } else {
-                errors.push(format!("Invalid state '{s}'; allowed: DRAFT, QUEUE, PENDING_APPROVAL"));
+                errors.push(format!(
+                    "Invalid state '{s}'; allowed: DRAFT, QUEUE, PENDING_APPROVAL"
+                ));
                 None
             }
         };
@@ -852,10 +866,10 @@ fn assign_feed_text(
                 summary.push_str(text);
             }
         }
-        "pubdate" | "published" | "updated" | "dc:date" => {
-            if published_at.is_none() && !text.trim().is_empty() {
-                *published_at = Some(text.trim().to_string());
-            }
+        "pubdate" | "published" | "updated" | "dc:date"
+            if published_at.is_none() && !text.trim().is_empty() =>
+        {
+            *published_at = Some(text.trim().to_string());
         }
         _ => {}
     }
@@ -926,7 +940,9 @@ impl OrgDto {
             description: row.get_str("description"),
             has_api_key: api_key_prefix.is_some(),
             api_key_prefix,
-            shortlink_mode: row.get_str("shortlink_mode").unwrap_or_else(|| "ASK".into()),
+            shortlink_mode: row
+                .get_str("shortlink_mode")
+                .unwrap_or_else(|| "ASK".into()),
             default_utm,
             streak_since: row.get_str("streak_since"),
             role: row.get_str("role"),
@@ -1097,7 +1113,9 @@ impl PostDto {
             recurrence_max_count: row.get_i64("recurrence_max_count"),
             recurrence_count: row.get_i64("recurrence_count").unwrap_or(0),
             evergreen_queue_id: row.get_str("evergreen_queue_id"),
-            creation_method: row.get_str("creation_method").unwrap_or_else(|| "WEB".into()),
+            creation_method: row
+                .get_str("creation_method")
+                .unwrap_or_else(|| "WEB".into()),
             approved_by: row.get_str("approved_by"),
             approved_at: row.get_str("approved_at"),
             created_by: row.get_str("created_by"),
@@ -1186,7 +1204,10 @@ impl WebhookDto {
             organization_id: row.req_str("organization_id")?,
             name: row.req_str("name")?,
             url: row.req_str("url")?,
-            has_secret: row.get_str("secret_enc").map(|s| !s.is_empty()).unwrap_or(false),
+            has_secret: row
+                .get_str("secret_enc")
+                .map(|s| !s.is_empty())
+                .unwrap_or(false),
             events,
             integration_ids,
             active: row.get_bool("active"),
@@ -1234,7 +1255,10 @@ mod tests {
         assert_eq!(parsed.invalid_rows, 1);
         assert_eq!(parsed.rows[0].content, "Hello, \"world\"\nLine 2");
         assert_eq!(parsed.rows[0].tags, vec!["launch", "promo"]);
-        assert_eq!(parsed.rows[0].publish_at.as_deref(), Some("2026-06-01T09:00:00.000Z"));
+        assert_eq!(
+            parsed.rows[0].publish_at.as_deref(),
+            Some("2026-06-01T09:00:00.000Z")
+        );
         assert_eq!(parsed.rows[1].errors.len(), 3);
     }
 
@@ -1257,7 +1281,10 @@ mod tests {
         assert_eq!(items[0].guid, "post-1");
         assert_eq!(items[0].title, "Shipped & Ready");
         assert_eq!(items[0].summary, "Big news");
-        assert_eq!(items[0].image_url.as_deref(), Some("https://cdn.example.com/img.jpg"));
+        assert_eq!(
+            items[0].image_url.as_deref(),
+            Some("https://cdn.example.com/img.jpg")
+        );
 
         let atom = r#"<?xml version="1.0"?>
         <feed xmlns="http://www.w3.org/2005/Atom">
@@ -1296,15 +1323,17 @@ mod tests {
         assert!(validate_recurrence_rule("INVALID_RULE").is_err());
 
         // UtmParams accepts both utm_* and short keys
-        let u1: UtmParams =
-            serde_json::from_str(r#"{"utm_source":"ig","utm_medium":"social","utm_campaign":"q4"}"#)
-                .unwrap();
+        let u1: UtmParams = serde_json::from_str(
+            r#"{"utm_source":"ig","utm_medium":"social","utm_campaign":"q4"}"#,
+        )
+        .unwrap();
         assert_eq!(u1.source.as_deref(), Some("ig"));
         assert_eq!(u1.medium.as_deref(), Some("social"));
         assert_eq!(u1.campaign.as_deref(), Some("q4"));
 
         // BulkCsvRow populates row_no and valid
-        let parsed = parse_bulk_csv("content,publish_at\nHello,2026-06-01 09:00\n,bad", "UTC").unwrap();
+        let parsed =
+            parse_bulk_csv("content,publish_at\nHello,2026-06-01 09:00\n,bad", "UTC").unwrap();
         assert_eq!(parsed.rows[0].row_no, 2);
         assert!(parsed.rows[0].valid);
         assert_eq!(parsed.rows[1].row_no, 3);

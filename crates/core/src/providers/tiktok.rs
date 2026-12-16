@@ -75,7 +75,12 @@ pub fn extract_tiktok_public_post_id(data: &Value) -> Option<String> {
     None
 }
 
-fn check_tiktok_body_error(provider: &TikTokProvider, status: u16, body: &str, retry_after: Option<u64>) -> Result<(), ProviderError> {
+fn check_tiktok_body_error(
+    provider: &TikTokProvider,
+    status: u16,
+    body: &str,
+    retry_after: Option<u64>,
+) -> Result<(), ProviderError> {
     if status >= 400 {
         return Err(provider.classify_error(status, body, retry_after));
     }
@@ -302,11 +307,15 @@ impl SocialProvider for TikTokProvider {
             .get("refresh_token")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
-        let expires_in = tok.get("expires_in").and_then(|v| v.as_i64()).or(Some(86_400));
+        let expires_in = tok
+            .get("expires_in")
+            .and_then(|v| v.as_i64())
+            .or(Some(86_400));
 
         // Fetch profile
-        let u_url =
-            format!("{API_BASE}/user/info/?fields=open_id,avatar_url,display_name,union_id,username");
+        let u_url = format!(
+            "{API_BASE}/user/info/?fields=open_id,avatar_url,display_name,union_id,username"
+        );
         let u_resp = rt
             .http
             .send(HttpRequest::new(HttpMethod::Get, u_url).bearer(&access_token))
@@ -405,7 +414,10 @@ impl SocialProvider for TikTokProvider {
             picture_url: None,
             access_token,
             refresh_token: new_refresh,
-            expires_in_secs: tok.get("expires_in").and_then(|v| v.as_i64()).or(Some(86_400)),
+            expires_in_secs: tok
+                .get("expires_in")
+                .and_then(|v| v.as_i64())
+                .or(Some(86_400)),
             granted_scopes: SCOPES.iter().map(|s| s.to_string()).collect(),
             instance_url: None,
             metadata: json!({}),
@@ -617,9 +629,12 @@ impl SocialProvider for TikTokProvider {
         let init_resp = rt
             .http
             .send(
-                HttpRequest::new(HttpMethod::Post, format!("{API_BASE}/post/publish/content/init/"))
-                    .bearer(&ctx.access_token)
-                    .json(init_body),
+                HttpRequest::new(
+                    HttpMethod::Post,
+                    format!("{API_BASE}/post/publish/content/init/"),
+                )
+                .bearer(&ctx.access_token)
+                .json(init_body),
             )
             .await
             .map_err(map_net_err)?;
@@ -684,9 +699,7 @@ impl SocialProvider for TikTokProvider {
         match status {
             "PUBLISH_COMPLETE" | "SEND_TO_USER_INBOX" => {
                 let public_id = extract_tiktok_public_post_id(data);
-                let post_id = public_id
-                    .clone()
-                    .unwrap_or_else(|| publish_id.to_string());
+                let post_id = public_id.clone().unwrap_or_else(|| publish_id.to_string());
                 let handle = ctx.profile_handle.trim_start_matches('@');
                 let release_url = match public_id {
                     Some(pid) if !handle.is_empty() => {
@@ -834,7 +847,13 @@ mod tests {
 
     #[test]
     fn tiktok_chunk_math_respects_5_to_64_mb_rule() {
-        assert_eq!(compute_tiktok_chunks(12 * 1024 * 1024), (12 * 1024 * 1024, 1));
-        assert_eq!(compute_tiktok_chunks(75 * 1024 * 1024), (10 * 1024 * 1024, 7));
+        assert_eq!(
+            compute_tiktok_chunks(12 * 1024 * 1024),
+            (12 * 1024 * 1024, 1)
+        );
+        assert_eq!(
+            compute_tiktok_chunks(75 * 1024 * 1024),
+            (10 * 1024 * 1024, 7)
+        );
     }
 }

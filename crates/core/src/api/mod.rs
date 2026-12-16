@@ -77,7 +77,10 @@ pub async fn authenticate_session(
 ) -> Result<AuthContext, AppError> {
     let token = req
         .header("authorization")
-        .and_then(|v| v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")))
+        .and_then(|v| {
+            v.strip_prefix("Bearer ")
+                .or_else(|| v.strip_prefix("bearer "))
+        })
         .map(|s| s.trim().to_string())
         .or_else(|| req.cookie(SESSION_COOKIE_NAME))
         .filter(|t| !t.is_empty())
@@ -134,7 +137,11 @@ pub async fn authenticate_session(
                 &[DbValue::from(user_id.clone()), DbValue::from(oid)],
             )
             .await?
-            .ok_or_else(|| AppError::Forbidden("You are not an active member of the requested workspace".into()))?
+            .ok_or_else(|| {
+                AppError::Forbidden(
+                    "You are not an active member of the requested workspace".into(),
+                )
+            })?
     } else {
         services
             .db
@@ -176,12 +183,17 @@ pub async fn authenticate_public_api(
         .map(|s| s.trim().to_string())
         .or_else(|| {
             req.header("authorization")
-                .and_then(|v| v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")))
+                .and_then(|v| {
+                    v.strip_prefix("Bearer ")
+                        .or_else(|| v.strip_prefix("bearer "))
+                })
                 .map(|s| s.trim().to_string())
         })
         .filter(|s| !s.is_empty())
         .ok_or_else(|| {
-            AppError::Unauthorized("API key required via Authorization: Bearer <key> or X-API-Key".into())
+            AppError::Unauthorized(
+                "API key required via Authorization: Bearer <key> or X-API-Key".into(),
+            )
         })?;
 
     let key_hash = sha256_hex(raw_key.as_bytes());
@@ -267,7 +279,10 @@ pub async fn handle_request(services: &AppServices, req: ApiRequest) -> ApiRespo
         .set_header("x-content-type-options", "nosniff")
         .set_header("referrer-policy", "strict-origin-when-cross-origin")
         .set_header("x-frame-options", "DENY")
-        .set_header("permissions-policy", "camera=(), microphone=(), geolocation=()");
+        .set_header(
+            "permissions-policy",
+            "camera=(), microphone=(), geolocation=()",
+        );
 
     if services.config.app_url.starts_with("https://") {
         resp = resp.set_header(
@@ -349,7 +364,9 @@ async fn route_request(services: &AppServices, req: &ApiRequest) -> Result<ApiRe
     // Authenticated Session API (/api/v1/*)
     // -------------------------------------------------------------------------
     if !path.starts_with("/api/v1") {
-        return Err(AppError::NotFound(format!("Route {method} {path} not found")));
+        return Err(AppError::NotFound(format!(
+            "Route {method} {path} not found"
+        )));
     }
 
     let ctx = authenticate_session(services, req).await?;
@@ -396,5 +413,7 @@ async fn route_request(services: &AppServices, req: &ApiRequest) -> Result<ApiRe
         return admin::handle_admin(services, &ctx, req, method, path).await;
     }
 
-    Err(AppError::NotFound(format!("Route {method} {path} not found")))
+    Err(AppError::NotFound(format!(
+        "Route {method} {path} not found"
+    )))
 }

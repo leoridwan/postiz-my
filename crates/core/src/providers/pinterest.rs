@@ -555,10 +555,11 @@ impl SocialProvider for PinterestProvider {
                 ));
             }
 
-            let cover_url = video
-                .thumbnail_url
-                .as_deref()
-                .or_else(|| post.settings.get("cover_image_url").and_then(|v| v.as_str()));
+            let cover_url = video.thumbnail_url.as_deref().or_else(|| {
+                post.settings
+                    .get("cover_image_url")
+                    .and_then(|v| v.as_str())
+            });
 
             return Ok(PublishOutcome::Pending {
                 pending_data: json!({

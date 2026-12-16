@@ -566,7 +566,9 @@ impl SocialProvider for ThreadsProvider {
         refresh_token: &str,
         ctx: Option<&IntegrationContext>,
     ) -> Result<AuthTokenDetails, ProviderError> {
-        let token = ctx.map(|c| c.access_token.as_str()).unwrap_or(refresh_token);
+        let token = ctx
+            .map(|c| c.access_token.as_str())
+            .unwrap_or(refresh_token);
         let url = format!(
             "{GRAPH_BASE}/refresh_access_token?grant_type=th_refresh_token&access_token={}",
             urlencoding::encode(token)
@@ -814,7 +816,10 @@ impl SocialProvider for ThreadsProvider {
         let mut out = Vec::new();
         if let Some(items) = val.get("data").and_then(|v| v.as_array()) {
             for item in items {
-                let key = item.get("name").and_then(|v| v.as_str()).unwrap_or("metric");
+                let key = item
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("metric");
                 if let Some(vals) = item.get("values").and_then(|v| v.as_array()) {
                     let mut pts = Vec::new();
                     let mut total = 0.0;
@@ -879,7 +884,10 @@ impl SocialProvider for ThreadsProvider {
         if let Ok(val) = resp.json() {
             if let Some(items) = val.get("data").and_then(|v| v.as_array()) {
                 for item in items {
-                    let key = item.get("name").and_then(|v| v.as_str()).unwrap_or("metric");
+                    let key = item
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("metric");
                     let total = item
                         .pointer("/values/0/value")
                         .and_then(|v| v.as_f64())

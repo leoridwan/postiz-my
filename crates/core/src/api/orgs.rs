@@ -1,7 +1,9 @@
 //! User profile, workspace/organization settings, API keys, and RBAC team management.
 
 use crate::api::{record_audit, AuthContext};
-use crate::crypto::{generate_api_key, generate_opaque_token, hash_password, sha256_hex, verify_password};
+use crate::crypto::{
+    generate_api_key, generate_opaque_token, hash_password, sha256_hex, verify_password,
+};
 use crate::domain::{parse_rfc3339_utc, unix_to_rfc3339, validate_timezone, OrgDto, UserDto};
 use crate::jobs::AppServices;
 use crate::ports::{ApiRequest, ApiResponse, AppError, DbValue};
@@ -77,7 +79,10 @@ async fn get_me(services: &AppServices, ctx: &AuthContext) -> Result<ApiResponse
         .query_one(
             "SELECT COUNT(*) AS cnt FROM notifications \
              WHERE organization_id = ? AND (user_id IS NULL OR user_id = ?) AND read_at IS NULL",
-            &[DbValue::from(ctx.org_id.clone()), DbValue::from(ctx.user_id.clone())],
+            &[
+                DbValue::from(ctx.org_id.clone()),
+                DbValue::from(ctx.user_id.clone()),
+            ],
         )
         .await?
         .and_then(|r| r.get_i64("cnt"))
@@ -139,11 +144,16 @@ async fn update_profile(
 
     let row = services
         .db
-        .query_one("SELECT * FROM users WHERE id = ?", &[DbValue::from(ctx.user_id.clone())])
+        .query_one(
+            "SELECT * FROM users WHERE id = ?",
+            &[DbValue::from(ctx.user_id.clone())],
+        )
         .await?
         .ok_or_else(|| AppError::NotFound("User not found".into()))?;
 
-    Ok(ApiResponse::ok(&json!({ "user": UserDto::from_row(&row)? })))
+    Ok(ApiResponse::ok(
+        &json!({ "user": UserDto::from_row(&row)? }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -166,7 +176,10 @@ async fn change_password(
 
     let user = services
         .db
-        .query_one("SELECT password_hash FROM users WHERE id = ?", &[DbValue::from(ctx.user_id.clone())])
+        .query_one(
+            "SELECT password_hash FROM users WHERE id = ?",
+            &[DbValue::from(ctx.user_id.clone())],
+        )
         .await?
         .ok_or_else(|| AppError::NotFound("User not found".into()))?;
 
@@ -175,7 +188,9 @@ async fn change_password(
         .ok_or_else(|| AppError::BadRequest("Password not set for this account".into()))?;
 
     if !verify_password(&body.current_password, &existing_hash) {
-        return Err(AppError::Unauthorized("Current password is incorrect".into()));
+        return Err(AppError::Unauthorized(
+            "Current password is incorrect".into(),
+        ));
     }
 
     let new_hash = hash_password(&body.new_password)?;
@@ -221,7 +236,9 @@ async fn create_org(
     let body: CreateOrgReq = req.json()?;
     let name = body.name.trim().to_string();
     if name.is_empty() || name.len() > 120 {
-        return Err(AppError::BadRequest("Workspace name must be 1..120 characters".into()));
+        return Err(AppError::BadRequest(
+            "Workspace name must be 1..120 characters".into(),
+        ));
     }
 
     let now = services.now_rfc3339();
@@ -272,7 +289,9 @@ async fn create_org(
         .await?
         .ok_or_else(|| AppError::Internal("Failed to load org".into()))?;
 
-    Ok(ApiResponse::created(&json!({ "org": OrgDto::from_row(&row)? })))
+    Ok(ApiResponse::created(
+        &json!({ "org": OrgDto::from_row(&row)? }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -294,7 +313,9 @@ async fn update_current_org(
     let body: UpdateOrgReq = req.json()?;
     if let Some(ref mode) = body.shortlink_mode {
         if !matches!(mode.as_str(), "ASK" | "YES" | "NO") {
-            return Err(AppError::BadRequest("shortlink_mode must be ASK, YES, or NO".into()));
+            return Err(AppError::BadRequest(
+                "shortlink_mode must be ASK, YES, or NO".into(),
+            ));
         }
     }
 
@@ -324,7 +345,10 @@ async fn update_current_org(
         .db
         .query_one(
             "SELECT o.*, ? AS role FROM organizations o WHERE o.id = ?",
-            &[DbValue::from(ctx.role.as_str()), DbValue::from(ctx.org_id.clone())],
+            &[
+                DbValue::from(ctx.role.as_str()),
+                DbValue::from(ctx.org_id.clone()),
+            ],
         )
         .await?
         .ok_or_else(|| AppError::NotFound("Organization not found".into()))?;
@@ -332,9 +356,14 @@ async fn update_current_org(
     Ok(ApiResponse::ok(&json!({ "org": OrgDto::from_row(&row)? })))
 }
 
-async fn rotate_api_key(services: &AppServices, ctx: &AuthContext) -> Result<ApiResponse, AppError> {
+async fn rotate_api_key(
+    services: &AppServices,
+    ctx: &AuthContext,
+) -> Result<ApiResponse, AppError> {
     if !ctx.role.can_manage_org() {
-        return Err(AppError::Forbidden("ADMIN or OWNER role required to rotate API keys".into()));
+        return Err(AppError::Forbidden(
+            "ADMIN or OWNER role required to rotate API keys".into(),
+        ));
     }
 
     let (plaintext, prefix, hash) = generate_api_key()?;
@@ -447,7 +476,9 @@ async fn invite_member(
     req: &ApiRequest,
 ) -> Result<ApiResponse, AppError> {
     if !ctx.role.can_manage_team() {
-        return Err(AppError::Forbidden("ADMIN or OWNER role required to invite members".into()));
+        return Err(AppError::Forbidden(
+            "ADMIN or OWNER role required to invite members".into(),
+        ));
     }
     let body: InviteReq = req.json()?;
     let target_role = Role::parse(&body.role)?;
@@ -591,7 +622,9 @@ async fn accept_invitation(
         .await?
         .ok_or_else(|| AppError::NotFound("Organization not found".into()))?;
 
-    Ok(ApiResponse::ok(&json!({ "org": OrgDto::from_row(&org_row)? })))
+    Ok(ApiResponse::ok(
+        &json!({ "org": OrgDto::from_row(&org_row)? }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -638,10 +671,15 @@ async fn update_member(
         Some(None) => None,
         None => existing.get_str("customer_ids_json"),
     };
-    let disabled = body.disabled.unwrap_or_else(|| existing.get_bool("disabled"));
+    let disabled = body
+        .disabled
+        .unwrap_or_else(|| existing.get_bool("disabled"));
 
     // L-1: Prevent demoting or disabling the last active OWNER of an organization
-    if existing_role == Role::Owner && !existing.get_bool("disabled") && (new_role != Role::Owner || disabled) {
+    if existing_role == Role::Owner
+        && !existing.get_bool("disabled")
+        && (new_role != Role::Owner || disabled)
+    {
         let owner_count = services
             .db
             .query_one(
