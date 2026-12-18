@@ -31,6 +31,8 @@ Every provider declares honest static `Capabilities` surfaced directly in the UI
 
 See [docs/research/platform-api-matrix.md](./docs/research/platform-api-matrix.md) for full API details and honest caveats.
 
+**Multiple channels in one profile:** several Facebook Pages and several YouTube channels can be connected in the same workspace. The connect flow offers checkbox multi-select for the Pages/channels an account grants, and YouTube shows the Google account chooser so a channel under a different Google account can be added too; each Page/channel is its own integration with its own token, and reconnecting one never overwrites another. A personal Facebook profile cannot be auto-posted to through Meta's official API (`publish_actions` was removed in 2018; the Pages API covers Pages only), so no such provider is faked here.
+
 ---
 
 ## Architecture
@@ -89,6 +91,8 @@ docker compose up -d --build
 ## Cloudflare Deployment (Workers + D1 + R2 + Queues + Static Assets)
 
 Deployment configs are pre-configured in [wrangler.toml](./wrangler.toml) and evaluated in [docs/architecture/cloudflare-compatibility.md](./docs/architecture/cloudflare-compatibility.md).
+
+The production instance deploys through **Cloudflare Workers Builds on every push to `main`** (free plan): the build installs Rust + `worker-build`, builds the frontend, and the deploy step runs `npx wrangler deploy`, keeping the existing D1/R2 bindings, cron trigger, variables and secrets untouched. The guided script below remains the route for first-time setup.
 
 ```bash
 # 1. Authenticate Wrangler
