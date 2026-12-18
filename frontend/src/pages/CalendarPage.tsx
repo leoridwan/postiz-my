@@ -857,7 +857,7 @@ export function CalendarPage({
       <ConnectChannelModal
         open={connectOpen}
         onClose={() => setConnectOpen(false)}
-        onConnected={(ch) => setIntegrations((prev) => [...prev, ch])}
+        onConnected={(ch) => setIntegrations((prev) => [...prev.filter((i) => i.id !== ch.id), ch])}
       />
 
       <ChannelSettingsModal

@@ -289,9 +289,9 @@ export const api = {
     ),
   selectIntegrationTarget: (
     integrationId: string,
-    payload: { target_id: string; name?: string; username?: string; picture_url?: string; metadata?: Record<string, unknown> }
+    payload: { target_id?: string; target_ids?: string[]; name?: string; username?: string; picture_url?: string; metadata?: Record<string, unknown> }
   ) =>
-    request<{ integration: Integration }>(`/api/v1/integrations/${encodeURIComponent(integrationId)}/select-target`, {
+    request<{ integration: Integration; integrations?: Integration[] }>(`/api/v1/integrations/${encodeURIComponent(integrationId)}/select-target`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

@@ -15,6 +15,7 @@ import { api } from '../lib/api';
 import { navigate } from '../lib/router';
 import type { Integration, ProviderCapabilities, TargetOption } from '../types/api';
 import { PlatformBadge } from './PlatformBadge';
+import { TargetPicker } from './TargetPicker';
 
 export function ConnectChannelModal({
   open,
@@ -133,19 +134,17 @@ export function ConnectChannelModal({
     }
   };
 
-  const handleSelectTarget = async (t: TargetOption) => {
-    if (!pendingIntegrationId) return;
+  const handleSelectTargets = async (targetIds: string[]) => {
+    if (!pendingIntegrationId || targetIds.length === 0) return;
     setBusy(true);
     try {
-      const res = await api.selectIntegrationTarget(pendingIntegrationId, {
-        target_id: t.id,
-        name: t.name,
-        username: t.username || undefined,
-        picture_url: t.picture_url || undefined,
-        metadata: t.metadata,
-      });
-      toast(`Connected ${res.integration.name}`, 'success');
-      onConnected(res.integration);
+      const res = await api.selectIntegrationTarget(pendingIntegrationId, { target_ids: targetIds });
+      const saved = res.integrations && res.integrations.length > 0 ? res.integrations : [res.integration];
+      saved.forEach((ch) => onConnected(ch));
+      toast(
+        saved.length === 1 ? `Connected ${saved[0].name}` : `Connected ${saved.length} channels`,
+        'success'
+      );
       onClose();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Target selection failed', 'error');
@@ -199,7 +198,7 @@ export function ConnectChannelModal({
               </h2>
               <p className="text-xs text-muted">
                 {selected
-                  ? 'Authenticate with official platform APIs or test with a Sandbox channel.'
+                  ? 'Authenticate with official platform APIs or test with a Sandbox channel. Already have one connected? Connect again to add another Page, or pick a different Google account for another YouTube channel — existing channels stay.'
                   : `${providers.length} official platforms supported with honest capability profiles.`}
               </p>
             </div>
@@ -320,23 +319,12 @@ export function ConnectChannelModal({
             </>
           ) : pendingIntegrationId ? (
             <div className="mx-auto max-w-lg space-y-3">
-              <h3 className="text-base font-bold text-fg">Select Target Page / Channel</h3>
-              <p className="text-xs text-muted">Choose which account or page you want to publish to:</p>
-              {targets.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleSelectTarget(t)}
-                  className="flex w-full items-center justify-between rounded-xl border border-subtle bg-elevated p-3 text-left hover:border-brand hover:bg-hover"
-                >
-                  <div>
-                    <p className="text-sm font-semibold text-fg">{t.name}</p>
-                    {t.username && <p className="text-xs text-muted">@{t.username}</p>}
-                  </div>
-                  <CheckCircle2 className="h-4 w-4 text-brand" />
-                </button>
-              ))}
+              <h3 className="text-base font-bold text-fg">Select Pages / Channels</h3>
+              <TargetPicker
+                targets={targets}
+                busy={busy}
+                onConnect={(ids) => void handleSelectTargets(ids)}
+              />
             </div>
           ) : (
             <div className="mx-auto max-w-xl space-y-4">

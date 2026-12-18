@@ -1,6 +1,6 @@
 //! YouTube Data API v3 & YouTube Analytics API v2 provider (`youtube`).
 //!
-//! Uses Google OAuth 2.0 (`access_type=offline&prompt=consent`), channel `list_targets`,
+//! Uses Google OAuth 2.0 (`access_type=offline&prompt=select_account consent`, so a different Google account/channel can be added each time), channel `list_targets`,
 //! resumable video upload (`upload/youtube/v3/videos?uploadType=resumable` with 8 MiB
 //! range chunks via `rt.media.read_range`), optional custom thumbnail with
 //! `PublishedWithError` protection, `commentThreads`, and Analytics v2 + Data v3 stats.
@@ -214,7 +214,7 @@ impl SocialProvider for YouTubeProvider {
             required_scopes: SCOPES,
             custom_fields: &[],
             requires_two_step_target: true,
-            supports_multi_target_add: false,
+            supports_multi_target_add: true,
             supports_token_refresh: true,
             requires_proactive_cron_refresh: false,
             supports_idempotency_key: false,
@@ -241,6 +241,7 @@ impl SocialProvider for YouTubeProvider {
                 "Video upload only (YouTube does not expose a public API for Community text/image posts).",
                 "Unaudited Google Cloud projects have uploads forced to private until YouTube API audit passes.",
                 "Custom thumbnails require a phone-verified YouTube channel.",
+                "Add another channel any time: the Google account chooser lets you pick a different account, and each channel is saved separately.",
             ],
         }
     }
@@ -344,7 +345,7 @@ impl SocialProvider for YouTubeProvider {
         let state = random_urlsafe(24);
         let scope = SCOPES.join(" ");
         let url = format!(
-            "{AUTH_URL}?client_id={}&redirect_uri={}&response_type=code&scope={}&access_type=offline&prompt=consent&state={}",
+            "{AUTH_URL}?client_id={}&redirect_uri={}&response_type=code&scope={}&access_type=offline&prompt=select_account%20consent&state={}",
             urlencoding::encode(&rt.config.client_id),
             urlencoding::encode(&rt.config.redirect_uri),
             urlencoding::encode(&scope),

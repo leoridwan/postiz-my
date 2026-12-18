@@ -873,6 +873,17 @@ async fn connect_provider(
     let now = services.now_rfc3339();
     let new_id = services.new_id();
     let in_between = caps.requires_two_step_target;
+    // Two-step providers (Facebook Pages, YouTube, ...) first land in a
+    // separate pending row. Authenticating an account whose first channel
+    // is already connected must never flip that live channel back to
+    // in-between or overwrite it: the real channels are upserted by their
+    // own Page/channel id in `select_target`, and the pending row is then
+    // retired. This is what lets one org hold many Pages/channels.
+    let stored_internal_id = if in_between {
+        format!("pending:{}", auth_details.account_id)
+    } else {
+        auth_details.account_id.clone()
+    };
 
     // Upsert by (organization_id, provider_id, internal_id)
     services
@@ -900,7 +911,7 @@ async fn connect_provider(
                 DbValue::from(new_id),
                 DbValue::from(ctx.org_id.clone()),
                 DbValue::from(provider_id),
-                DbValue::from(auth_details.account_id.clone()),
+                DbValue::from(stored_internal_id.clone()),
                 DbValue::from(auth_details.name.clone()),
                 DbValue::from(auth_details.username.clone()),
                 DbValue::from(auth_details.picture_url.clone()),
@@ -924,7 +935,7 @@ async fn connect_provider(
             &[
                 DbValue::from(ctx.org_id.clone()),
                 DbValue::from(provider_id),
-                DbValue::from(auth_details.account_id.clone()),
+                DbValue::from(stored_internal_id.clone()),
             ],
         )
         .await?
@@ -1009,13 +1020,31 @@ async fn connect_provider(
 
 #[derive(Deserialize)]
 struct SelectTargetReq {
-    target_id: String,
+    /// Legacy single-target field; `target_ids` is preferred.
+    target_id: Option<String>,
+    #[serde(default)]
+    target_ids: Vec<String>,
     name: Option<String>,
     username: Option<String>,
     picture_url: Option<String>,
     metadata: Option<Value>,
 }
 
+/// One target (Facebook Page, YouTube channel, ...) resolved server-side.
+struct ResolvedTarget {
+    id: String,
+    name: Option<String>,
+    username: Option<String>,
+    picture_url: Option<String>,
+    access_token: Option<String>,
+    metadata: Option<Value>,
+}
+
+/// Finalize a two-step connect by saving EVERY selected target as its own
+/// channel. Each target is upserted by (organization, provider, target id),
+/// so an org can hold many Facebook Pages and many YouTube channels,
+/// reconnecting a Page/channel refreshes only that row (no unique-index
+/// collision), and no other connected channel is overwritten or deleted.
 async fn select_target(
     services: &AppServices,
     ctx: &AuthContext,
@@ -1036,17 +1065,31 @@ async fn select_target(
     ctx.require_customer_access(existing.get_str("customer_id").as_deref())?;
 
     let body: SelectTargetReq = req.json()?;
+    let mut wanted: Vec<String> = Vec::new();
+    for t in body
+        .target_ids
+        .iter()
+        .chain(body.target_id.iter())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        if !wanted.contains(&t) {
+            wanted.push(t);
+        }
+    }
+    if wanted.is_empty() {
+        return Err(AppError::BadRequest(
+            "Select at least one Page/channel to connect".into(),
+        ));
+    }
     let now = services.now_rfc3339();
     let provider_id = existing.req_str("provider_id")?;
 
-    // C-3: Resolve target token & metadata strictly server-side (never trust client-supplied access_token).
+    // C-3: Resolve target tokens & metadata strictly server-side (never trust
+    // client-supplied access_token). Client name/username/etc. are only a
+    // display fallback for the legacy single-target request.
     let state_key = format!("targets:{id}");
-    let mut resolved_token: Option<String> = None;
-    let mut resolved_name = body.name.clone();
-    let mut resolved_username = body.username.clone();
-    let mut resolved_picture = body.picture_url.clone();
-    let mut resolved_metadata = body.metadata.clone();
-    let mut verified_target = false;
+    let mut available: HashMap<String, ResolvedTarget> = HashMap::new();
 
     if let Some(cached) = services
         .db
@@ -1062,153 +1105,237 @@ async fn select_target(
     {
         if let Some(enc) = cached.get_str("extra_json") {
             if let Ok(plain) = decrypt_secret(&services.config.master_key, &enc) {
-                if let Ok(map) = serde_json::from_str::<Value>(&plain) {
-                    if let Some(entry) = map.get(&body.target_id) {
-                        verified_target = true;
-                        resolved_token = entry
-                            .get("access_token")
-                            .and_then(|v| v.as_str())
-                            .filter(|s| !s.trim().is_empty())
-                            .map(|s| s.to_string());
-                        if let Some(n) = entry.get("name").and_then(|v| v.as_str()) {
-                            resolved_name = Some(n.to_string());
-                        }
-                        if let Some(u) = entry.get("username").and_then(|v| v.as_str()) {
-                            resolved_username = Some(u.to_string());
-                        }
-                        if let Some(p) = entry.get("picture_url").and_then(|v| v.as_str()) {
-                            resolved_picture = Some(p.to_string());
-                        }
-                        if let Some(m) = entry.get("metadata") {
-                            if !m.is_null() {
-                                resolved_metadata = Some(m.clone());
-                            }
-                        }
-                    } else {
-                        return Err(AppError::BadRequest(
-                            "Selected target_id is not authorized for this account".into(),
-                        ));
+                if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&plain) {
+                    for (tid, entry) in map {
+                        let s = |k: &str| {
+                            entry
+                                .get(k)
+                                .and_then(|v| v.as_str())
+                                .filter(|v| !v.trim().is_empty())
+                                .map(|v| v.to_string())
+                        };
+                        available.insert(
+                            tid.clone(),
+                            ResolvedTarget {
+                                id: tid,
+                                name: s("name"),
+                                username: s("username"),
+                                picture_url: s("picture_url"),
+                                access_token: s("access_token"),
+                                metadata: entry
+                                    .get("metadata")
+                                    .filter(|m| !m.is_null())
+                                    .cloned(),
+                            },
+                        );
                     }
                 }
             }
         }
-        let _ = services
-            .db
-            .execute("DELETE FROM oauth_states WHERE state = ?", &[DbValue::from(state_key)])
-            .await;
     }
 
     // Fallback: re-fetch targets live from provider using stored encrypted token if cache expired
-    if !verified_target {
-        if let Some(provider) = services.providers.get(&provider_id) {
-            let stored_access = decrypt_secret(
-                &services.config.master_key,
-                &existing.req_str("access_token_enc")?,
-            )?;
-            let stored_refresh = match existing.get_str("refresh_token_enc") {
-                Some(enc) if !enc.is_empty() => {
-                    Some(decrypt_secret(&services.config.master_key, &enc)?)
-                }
-                _ => None,
-            };
-            let existing_meta: Value = existing
-                .get_str("additional_settings_json")
-                .and_then(|s| serde_json::from_str(&s).ok())
-                .unwrap_or_else(|| json!({}));
-            let (client_cfg, _) = resolve_provider_client_config(
-                services,
-                &ctx.org_id,
-                &provider_id,
-                existing.get_str("custom_instance_url"),
-            )
-            .await?;
-            let media_source = StorageMediaSource {
-                storage: services.storage.as_ref(),
-                http: services.http.as_ref(),
-            };
-            let rt = ProviderRuntime {
-                http: services.http.as_ref(),
-                media: &media_source,
-                config: &client_cfg,
-                now_unix: services.now_unix(),
-            };
-            let ictx = IntegrationContext {
-                integration_id: id.to_string(),
-                account_id: existing.req_str("internal_id")?,
-                profile_handle: existing.get_str("profile_handle").unwrap_or_default(),
-                access_token: stored_access,
-                refresh_token: stored_refresh,
-                instance_url: existing.get_str("custom_instance_url"),
-                metadata: existing_meta,
-            };
-            let live_targets = provider
-                .list_targets(&rt, &ictx)
-                .await
-                .map_err(|e| AppError::External(e.to_string()))?;
-            let matched = live_targets
-                .into_iter()
-                .find(|t| t.id == body.target_id)
-                .ok_or_else(|| {
-                    AppError::BadRequest(
-                        "Selected target_id is not authorized for this account".into(),
-                    )
-                })?;
-            resolved_token = matched.access_token.filter(|s| !s.trim().is_empty());
-            resolved_name = Some(matched.name);
-            resolved_username = matched.username.or(resolved_username);
-            resolved_picture = matched.picture_url.or(resolved_picture);
-            resolved_metadata = Some(matched.metadata);
+    if available.is_empty() {
+        let provider = services
+            .providers
+            .get(&provider_id)
+            .ok_or_else(|| AppError::NotFound(format!("Unknown provider '{provider_id}'")))?;
+        let stored_access = decrypt_secret(
+            &services.config.master_key,
+            &existing.req_str("access_token_enc")?,
+        )?;
+        let stored_refresh = match existing.get_str("refresh_token_enc") {
+            Some(enc) if !enc.is_empty() => {
+                Some(decrypt_secret(&services.config.master_key, &enc)?)
+            }
+            _ => None,
+        };
+        let existing_meta: Value = existing
+            .get_str("additional_settings_json")
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_else(|| json!({}));
+        let (client_cfg, _) = resolve_provider_client_config(
+            services,
+            &ctx.org_id,
+            &provider_id,
+            existing.get_str("custom_instance_url"),
+        )
+        .await?;
+        let media_source = StorageMediaSource {
+            storage: services.storage.as_ref(),
+            http: services.http.as_ref(),
+        };
+        let rt = ProviderRuntime {
+            http: services.http.as_ref(),
+            media: &media_source,
+            config: &client_cfg,
+            now_unix: services.now_unix(),
+        };
+        let pending_internal = existing.req_str("internal_id")?;
+        let ictx = IntegrationContext {
+            integration_id: id.to_string(),
+            account_id: pending_internal
+                .strip_prefix("pending:")
+                .unwrap_or(&pending_internal)
+                .to_string(),
+            profile_handle: existing.get_str("profile_handle").unwrap_or_default(),
+            access_token: stored_access,
+            refresh_token: stored_refresh,
+            instance_url: existing.get_str("custom_instance_url"),
+            metadata: existing_meta,
+        };
+        for t in provider
+            .list_targets(&rt, &ictx)
+            .await
+            .map_err(|e| AppError::External(e.to_string()))?
+        {
+            available.insert(
+                t.id.clone(),
+                ResolvedTarget {
+                    id: t.id,
+                    name: Some(t.name),
+                    username: t.username,
+                    picture_url: t.picture_url,
+                    access_token: t.access_token.filter(|s| !s.trim().is_empty()),
+                    metadata: Some(t.metadata),
+                },
+            );
         }
     }
 
-    let access_enc = match resolved_token.as_deref() {
-        Some(t) if !t.trim().is_empty() => Some(encrypt_secret(&services.config.master_key, t)?),
-        _ => None,
-    };
-    let final_name = resolved_name
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| {
-            existing
-                .get_str("name")
-                .unwrap_or_else(|| body.target_id.clone())
-        });
+    // Every requested target must be one this account was actually granted.
+    let mut selected: Vec<ResolvedTarget> = Vec::new();
+    for tid in &wanted {
+        match available.remove(tid) {
+            Some(t) => selected.push(t),
+            None => {
+                return Err(AppError::BadRequest(
+                    "Selected target_id is not authorized for this account".into(),
+                ))
+            }
+        }
+    }
 
-    services
+    let single = selected.len() == 1;
+    let mut saved: Vec<IntegrationDto> = Vec::new();
+    for t in selected {
+        // Facebook targets carry their own Page token; YouTube channels use
+        // the Google account token from the pending row.
+        let access_enc = match t.access_token.as_deref() {
+            Some(tok) if !tok.trim().is_empty() => {
+                encrypt_secret(&services.config.master_key, tok)?
+            }
+            _ => existing.req_str("access_token_enc")?,
+        };
+        let name = t
+            .name
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| if single { body.name.clone() } else { None })
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| t.id.clone());
+        let username = t
+            .username
+            .or_else(|| if single { body.username.clone() } else { None });
+        let picture = t.picture_url.or_else(|| {
+            if single {
+                body.picture_url.clone()
+            } else {
+                None
+            }
+        });
+        let metadata = t
+            .metadata
+            .or_else(|| if single { body.metadata.clone() } else { None })
+            .map(|v| v.to_string())
+            .or_else(|| existing.get_str("additional_settings_json"));
+
+        services
+            .db
+            .execute(
+                "INSERT INTO integrations \
+                 (id, organization_id, customer_id, provider_id, internal_id, name, profile_handle, \
+                  picture_url, access_token_enc, refresh_token_enc, token_expires_at, scopes_json, \
+                  additional_settings_json, custom_instance_url, in_between_steps, disabled, \
+                  refresh_needed, created_at, updated_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?) \
+                 ON CONFLICT(organization_id, provider_id, internal_id) WHERE deleted_at IS NULL \
+                 DO UPDATE SET \
+                   name = excluded.name, \
+                   profile_handle = COALESCE(excluded.profile_handle, integrations.profile_handle), \
+                   picture_url = COALESCE(excluded.picture_url, integrations.picture_url), \
+                   access_token_enc = excluded.access_token_enc, \
+                   refresh_token_enc = COALESCE(excluded.refresh_token_enc, integrations.refresh_token_enc), \
+                   token_expires_at = excluded.token_expires_at, \
+                   scopes_json = COALESCE(excluded.scopes_json, integrations.scopes_json), \
+                   additional_settings_json = COALESCE(excluded.additional_settings_json, integrations.additional_settings_json), \
+                   custom_instance_url = COALESCE(excluded.custom_instance_url, integrations.custom_instance_url), \
+                   in_between_steps = 0, refresh_needed = 0, last_error = NULL, \
+                   updated_at = excluded.updated_at",
+                &[
+                    DbValue::from(services.new_id()),
+                    DbValue::from(ctx.org_id.clone()),
+                    DbValue::from(existing.get_str("customer_id")),
+                    DbValue::from(provider_id.clone()),
+                    DbValue::from(t.id.clone()),
+                    DbValue::from(name),
+                    DbValue::from(username),
+                    DbValue::from(picture),
+                    DbValue::from(access_enc),
+                    DbValue::from(existing.get_str("refresh_token_enc")),
+                    DbValue::from(existing.get_str("token_expires_at")),
+                    DbValue::from(existing.get_str("scopes_json")),
+                    DbValue::from(metadata),
+                    DbValue::from(existing.get_str("custom_instance_url")),
+                    DbValue::from(now.clone()),
+                    DbValue::from(now.clone()),
+                ],
+            )
+            .await?;
+
+        let row = services
+            .db
+            .query_one(
+                "SELECT * FROM integrations WHERE organization_id = ? AND provider_id = ? AND internal_id = ? AND deleted_at IS NULL",
+                &[
+                    DbValue::from(ctx.org_id.clone()),
+                    DbValue::from(provider_id.clone()),
+                    DbValue::from(t.id.clone()),
+                ],
+            )
+            .await?
+            .ok_or_else(|| AppError::Internal("Failed to reload connected channel".into()))?;
+        saved.push(IntegrationDto::from_row(&row)?);
+    }
+
+    // Retire only the temporary pending row (soft-delete, so nothing that
+    // referenced it cascades). A real, already-final channel is never removed.
+    if existing.get_bool("in_between_steps") && !saved.iter().any(|s| s.id == id) {
+        let _ = services
+            .db
+            .execute(
+                "UPDATE integrations SET deleted_at = ?, updated_at = ? \
+                 WHERE id = ? AND organization_id = ? AND in_between_steps = 1 AND deleted_at IS NULL",
+                &[
+                    DbValue::from(now.clone()),
+                    DbValue::from(now.clone()),
+                    DbValue::from(id),
+                    DbValue::from(ctx.org_id.clone()),
+                ],
+            )
+            .await;
+    }
+    let _ = services
         .db
         .execute(
-            "UPDATE integrations SET \
-             internal_id = ?, name = ?, profile_handle = COALESCE(?, profile_handle), \
-             picture_url = COALESCE(?, picture_url), \
-             access_token_enc = COALESCE(?, access_token_enc), \
-             additional_settings_json = COALESCE(?, additional_settings_json), \
-             in_between_steps = 0, updated_at = ? \
-             WHERE id = ? AND organization_id = ? AND deleted_at IS NULL",
-            &[
-                DbValue::from(body.target_id),
-                DbValue::from(final_name),
-                DbValue::from(resolved_username),
-                DbValue::from(resolved_picture),
-                DbValue::from(access_enc),
-                DbValue::from(resolved_metadata.map(|v| v.to_string())),
-                DbValue::from(now),
-                DbValue::from(id),
-                DbValue::from(ctx.org_id.clone()),
-            ],
+            "DELETE FROM oauth_states WHERE state = ?",
+            &[DbValue::from(state_key)],
         )
-        .await?;
+        .await;
 
-    let row = services
-        .db
-        .query_one(
-            "SELECT * FROM integrations WHERE id = ? AND organization_id = ?",
-            &[DbValue::from(id), DbValue::from(ctx.org_id.clone())],
-        )
-        .await?
-        .ok_or_else(|| AppError::NotFound("Integration not found".into()))?;
-
-    Ok(ApiResponse::ok(
-        &json!({ "integration": IntegrationDto::from_row(&row)? }),
-    ))
+    Ok(ApiResponse::ok(&json!({
+        "integration": saved.first(),
+        "integrations": saved,
+    })))
 }
 
 #[derive(Deserialize)]

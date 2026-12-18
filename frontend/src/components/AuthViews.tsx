@@ -6,6 +6,7 @@ import { useToast } from '../context/ToastContext';
 import { api } from '../lib/api';
 import { COMMON_TIMEZONES, detectBrowserTimezone } from '../lib/platforms';
 import { navigate } from '../lib/router';
+import { TargetPicker } from './TargetPicker';
 
 export function AuthViews({ pathname }: { pathname: string }) {
   const { authStatus, loginSuccess } = useAuth();
@@ -422,18 +423,16 @@ export function OAuthCallbackHandler({ providerId, search }: { providerId: strin
     })();
   }, [providerId, search, toast]);
 
-  const handleSelectTarget = async (t: (typeof targets)[number]) => {
-    if (!integrationId) return;
+  const handleSelectTargets = async (targetIds: string[]) => {
+    if (!integrationId || targetIds.length === 0) return;
     setSelecting(true);
     try {
-      await api.selectIntegrationTarget(integrationId, {
-        target_id: t.id,
-        name: t.name,
-        username: t.username || undefined,
-        picture_url: t.picture_url || undefined,
-        metadata: t.metadata,
-      });
-      toast(`Connected ${t.name}!`, 'success');
+      const res = await api.selectIntegrationTarget(integrationId, { target_ids: targetIds });
+      const saved = res.integrations && res.integrations.length > 0 ? res.integrations : [res.integration];
+      toast(
+        saved.length === 1 ? `Connected ${saved[0].name}!` : `Connected ${saved.length} channels!`,
+        'success'
+      );
       navigate('/launches', true);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to select page/channel');
@@ -455,24 +454,13 @@ export function OAuthCallbackHandler({ providerId, search }: { providerId: strin
         )}
         {status === 'select_target' && (
           <div>
-            <h2 className="text-lg font-bold">Select Account / Page</h2>
-            <p className="mt-1 text-xs text-muted">Choose which page, board, or channel to connect.</p>
-            <div className="mt-4 space-y-2">
-              {targets.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  disabled={selecting}
-                  onClick={() => void handleSelectTarget(t)}
-                  className="flex w-full items-center justify-between rounded-xl border border-subtle bg-elevated p-3 text-left transition hover:border-brand hover:bg-hover"
-                >
-                  <div>
-                    <p className="text-sm font-semibold text-fg">{t.name}</p>
-                    {t.username && <p className="text-xs text-muted">@{t.username}</p>}
-                  </div>
-                  <ArrowRight className="h-4 w-4 text-muted" />
-                </button>
-              ))}
+            <h2 className="text-lg font-bold">Select Pages / Channels</h2>
+            <div className="mt-4">
+              <TargetPicker
+                targets={targets}
+                busy={selecting}
+                onConnect={(ids) => void handleSelectTargets(ids)}
+              />
             </div>
           </div>
         )}
