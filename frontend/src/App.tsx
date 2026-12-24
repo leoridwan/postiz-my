@@ -55,6 +55,26 @@ function InviteAcceptView({ token }: { token: string }) {
   );
 }
 
+function LegalPage({ kind }: { kind: 'privacy' | 'terms' }) {
+  const privacy = kind === 'privacy';
+  return (
+    <div className="min-h-screen bg-canvas p-6 text-fg">
+      <div className="mx-auto max-w-2xl space-y-4 text-sm leading-relaxed">
+        <h1 className="text-xl font-bold">{privacy ? 'Privacy Policy' : 'Terms of Service'} — postiz-my</h1>
+        <p>postiz-my (mcp.amarshop.win) is a private social media scheduling tool operated by its owner for their own Facebook Pages, YouTube channels and other connected accounts.</p>
+        {privacy ? (<>
+          <p>We store only what is needed to schedule and publish posts: account email, connected channel names/IDs, encrypted access tokens, and the media and captions the owner uploads. Tokens are encrypted at rest and are never sold or shared.</p>
+          <p>Google user data (YouTube) is used only to upload and manage videos on the owner's own channel at the owner's instruction. Facebook data is used only to publish to the owner's own Pages.</p>
+          <p>The owner can disconnect any channel at any time, which deletes its stored token. Contact: info@petcircle.bd</p>
+        </>) : (<>
+          <p>This tool is provided for the owner's own use. The owner is responsible for the content they schedule and for complying with each platform's terms (Meta, Google/YouTube, and others).</p>
+          <p>No warranty is provided. Access may be revoked by the platform providers at any time. Contact: info@petcircle.bd</p>
+        </>)}
+      </div>
+    </div>
+  );
+}
+
 function AppRouter() {
   const { loading, user } = useAuth();
   const { pathname, search } = useLocationPath();
@@ -70,6 +90,9 @@ function AppRouter() {
       </ErrorBoundary>
     );
   }
+
+  if (pathname === '/privacy') return <LegalPage kind="privacy" />;
+  if (pathname === '/terms') return <LegalPage kind="terms" />;
 
   // 2. Loading session state
   if (loading) {

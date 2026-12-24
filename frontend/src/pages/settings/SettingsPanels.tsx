@@ -744,3 +744,41 @@ export function AdminOpsPanel() {
     </div>
   );
 }
+
+/* Permanent Facebook connection via Meta System User token (never expires). */
+export function FacebookPermanentPanel() {
+  const { toast } = useToast();
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    if (!token.trim()) return;
+    setBusy(true);
+    try {
+      const res = await api.facebookSystemUserToken(token.trim());
+      toast(res.message, 'success');
+      setToken('');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Token validation failed', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="rounded-2xl border border-subtle bg-panel p-5 space-y-3">
+      <h3 className="text-sm font-bold text-fg flex items-center gap-2"><Shield className="h-4 w-4" /> Facebook Permanent Connection (System User Token)</h3>
+      <ol className="list-decimal ml-5 text-xs text-muted space-y-1">
+        <li>Meta Business Settings (business.facebook.com/settings) → Users → System Users → Add (Admin).</li>
+        <li>Assign assets: your Pages (Timeless Heritage, Hello Pets BD, Pet Circle, Pet Supermarket, PawVibe) with full control, and assign the postiz-my app.</li>
+        <li>Generate token: select the postiz-my app, expiry <b>Never</b>, permissions pages_manage_posts, pages_read_engagement, pages_show_list, business_management.</li>
+        <li>Paste the token below. It is validated, each Page gets its own permanent Page token (encrypted), and the System User token itself is not stored.</li>
+      </ol>
+      <div className="flex gap-2">
+        <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Paste System User token" className="flex-1 rounded-lg border border-subtle bg-canvas px-3 py-2 text-xs text-fg" autoComplete="off" />
+        <button type="button" onClick={submit} disabled={busy || !token.trim()} className="btn-primary text-xs px-4">
+          {busy ? 'Checking…' : 'Connect permanently'}
+        </button>
+      </div>
+      <p className="text-[11px] text-muted">Never paste this token in chat. Normal Facebook reconnect above keeps working as a fallback.</p>
+    </div>
+  );
+}

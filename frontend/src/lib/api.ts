@@ -295,6 +295,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  facebookSystemUserToken: (token: string) =>
+    request<{ ok: boolean; message: string; integrations: Integration[] }>('/api/v1/integrations/facebook/system-user-token', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
+    }),
   demoConnectIntegration: (payload: { provider_id: string; name?: string; handle?: string }) =>
     request<{ integration: Integration }>('/api/v1/integrations/demo-connect', {
       method: 'POST',

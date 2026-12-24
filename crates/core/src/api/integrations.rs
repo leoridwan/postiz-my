@@ -63,6 +63,9 @@ pub async fn handle(
     if path == "/api/v1/integrations/demo-connect" && method == "POST" {
         return demo_connect(services, ctx, req).await;
     }
+    if path == "/api/v1/integrations/facebook/system-user-token" && method == "POST" {
+        return facebook_system_user_token(services, ctx, req).await;
+    }
     if let Some(pid) = path.strip_prefix("/api/v1/integrations/auth-url/") {
         if method == "GET" && !pid.contains('/') {
             return get_auth_url(services, ctx, pid, req).await;
@@ -1612,4 +1615,138 @@ async fn delete_integration(
     .await;
 
     Ok(ApiResponse::ok(&json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct SystemUserTokenReq {
+    token: String,
+}
+
+/// Permanent Facebook route: paste a Meta System User access token
+/// (Business Settings > System Users, expiry "Never"). The token is
+/// validated against Graph /me/accounts (via the Facebook provider's
+/// list_targets, which also walks Business Manager pages); every Page it
+/// can access is upserted with its own Page access token, encrypted at
+/// rest like OAuth tokens. Page tokens derived from a never-expiring
+/// System User token do not expire and survive personal password/session
+/// changes. The System User token itself is never stored or returned.
+/// Existing OAuth reconnect keeps working unchanged.
+async fn facebook_system_user_token(
+    services: &AppServices,
+    ctx: &AuthContext,
+    req: &ApiRequest,
+) -> Result<ApiResponse, AppError> {
+    if !ctx.role.can_manage_providers() {
+        return Err(AppError::Forbidden("ADMIN or OWNER role required".into()));
+    }
+    let body: SystemUserTokenReq = req.json()?;
+    let token = body.token.trim().to_string();
+    if token.len() < 20 {
+        return Err(AppError::BadRequest("Token looks too short".into()));
+    }
+    let provider = services
+        .providers
+        .get("facebook")
+        .ok_or_else(|| AppError::NotFound("Unknown provider 'facebook'".into()))?;
+    let (client_cfg, _) =
+        resolve_provider_client_config(services, &ctx.org_id, "facebook", None).await?;
+    let media_source = StorageMediaSource {
+        storage: services.storage.as_ref(),
+        http: services.http.as_ref(),
+    };
+    let rt = ProviderRuntime {
+        http: services.http.as_ref(),
+        media: &media_source,
+        config: &client_cfg,
+        now_unix: services.now_unix(),
+    };
+    let ictx = IntegrationContext {
+        integration_id: String::new(),
+        account_id: String::new(),
+        profile_handle: String::new(),
+        access_token: token,
+        refresh_token: None,
+        instance_url: None,
+        metadata: json!({ "auth": "system_user" }),
+    };
+    let targets = provider
+        .list_targets(&rt, &ictx)
+        .await
+        .map_err(|e| AppError::BadRequest(format!("Token validation failed: {e}")))?;
+    let pages: Vec<_> = targets
+        .into_iter()
+        .filter(|t| t.access_token.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false))
+        .collect();
+    if pages.is_empty() {
+        return Err(AppError::BadRequest(
+            "Token is valid but no Facebook Pages are assigned to this System User. Assign the Pages in Business Settings, then retry.".into(),
+        ));
+    }
+    let now = services.now_rfc3339();
+    let mut saved: Vec<IntegrationDto> = Vec::new();
+    for t in pages {
+        let access_enc = encrypt_secret(
+            &services.config.master_key,
+            t.access_token.as_deref().unwrap_or_default(),
+        )?;
+        let metadata = json!({ "type": "facebook_page", "auth": "system_user", "permanent": true });
+        services
+            .db
+            .execute(
+                "INSERT INTO integrations \
+                 (id, organization_id, provider_id, internal_id, name, profile_handle, \
+                  picture_url, access_token_enc, refresh_token_enc, token_expires_at, scopes_json, \
+                  additional_settings_json, custom_instance_url, in_between_steps, disabled, \
+                  refresh_needed, created_at, updated_at) \
+                 VALUES (?, ?, 'facebook', ?, ?, ?, ?, ?, NULL, NULL, ?, ?, NULL, 0, 0, 0, ?, ?) \
+                 ON CONFLICT(organization_id, provider_id, internal_id) WHERE deleted_at IS NULL \
+                 DO UPDATE SET \
+                   name = excluded.name, \
+                   profile_handle = COALESCE(excluded.profile_handle, integrations.profile_handle), \
+                   picture_url = COALESCE(excluded.picture_url, integrations.picture_url), \
+                   access_token_enc = excluded.access_token_enc, \
+                   token_expires_at = NULL, \
+                   additional_settings_json = excluded.additional_settings_json, \
+                   in_between_steps = 0, refresh_needed = 0, last_error = NULL, \
+                   updated_at = excluded.updated_at",
+                &[
+                    DbValue::from(services.new_id()),
+                    DbValue::from(ctx.org_id.clone()),
+                    DbValue::from(t.id.clone()),
+                    DbValue::from(t.name.clone()),
+                    DbValue::from(t.username.clone()),
+                    DbValue::from(t.picture_url.clone()),
+                    DbValue::from(access_enc),
+                    DbValue::from("[\"pages_manage_posts\",\"pages_read_engagement\"]"),
+                    DbValue::from(metadata.to_string()),
+                    DbValue::from(now.clone()),
+                    DbValue::from(now.clone()),
+                ],
+            )
+            .await?;
+        let row = services
+            .db
+            .query_one(
+                "SELECT * FROM integrations WHERE organization_id = ? AND provider_id = 'facebook' AND internal_id = ? AND deleted_at IS NULL",
+                &[DbValue::from(ctx.org_id.clone()), DbValue::from(t.id.clone())],
+            )
+            .await?
+            .ok_or_else(|| AppError::Internal("Failed to reload Page".into()))?;
+        saved.push(IntegrationDto::from_row(&row)?);
+    }
+    record_audit(
+        services,
+        Some(&ctx.org_id),
+        Some(&ctx.user_id),
+        "integration.system_user_token",
+        "integration",
+        None,
+        Some(json!({ "pages": saved.iter().map(|s| s.name.clone()).collect::<Vec<_>>() })),
+    )
+    .await;
+    Ok(ApiResponse::ok(&json!({
+        "ok": true,
+        "message": format!("{} Facebook Page(s) connected with permanent System User tokens", saved.len()),
+        "integrations": saved,
+    })))
 }

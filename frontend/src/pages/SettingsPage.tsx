@@ -23,7 +23,7 @@ import { useToast } from '../context/ToastContext';
 import { api } from '../lib/api';
 import { COMMON_TIMEZONES, formatShortDateTime } from '../lib/platforms';
 import type { ContentSet, Customer, Role, ShortLink, Signature, TeamInvitation, TeamMember } from '../types/api';
-import { AdminOpsPanel, ProviderSetupPanel, WebhooksPanel } from './settings/SettingsPanels';
+import { AdminOpsPanel, FacebookPermanentPanel, ProviderSetupPanel, WebhooksPanel } from './settings/SettingsPanels';
 
 type SettingsSection =
   | 'profile'
@@ -363,7 +363,7 @@ export function SettingsPage() {
             </div>
           )}
 
-          {section === 'providers' && <ProviderSetupPanel />}
+          {section === 'providers' && (<div className="space-y-6"><ProviderSetupPanel /><FacebookPermanentPanel /></div>)}
 
           {section === 'team' && (
             <div className="space-y-5">
