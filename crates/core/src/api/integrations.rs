@@ -1675,7 +1675,12 @@ async fn facebook_system_user_token(
         .map_err(|e| AppError::BadRequest(format!("Token validation failed: {e}")))?;
     let pages: Vec<_> = targets
         .into_iter()
-        .filter(|t| t.access_token.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false))
+        .filter(|t| {
+            t.access_token
+                .as_deref()
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false)
+        })
         .collect();
     if pages.is_empty() {
         return Err(AppError::BadRequest(
